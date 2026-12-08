@@ -1,0 +1,33 @@
+name: Notify update push
+
+# When a GitHub release is published, broadcast an instant "update available"
+# push to every install via FCM. Requires the repository secret
+# FCM_SERVICE_ACCOUNT (the full JSON of the Firebase service-account key).
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install google-auth
+      - name: Send FCM topic broadcast
+        env:
+          FCM_SERVICE_ACCOUNT: ${{ secrets.FCM_SERVICE_ACCOUNT }}
+          FCM_TOPIC: updates-phone
+          PUSH_TITLE: MovieBox ${{ github.event.release.tag_name }} is available
+          PUSH_BODY: A new version is out. Open MovieBox to update.
+        run: |
+          if [ -z "$FCM_SERVICE_ACCOUNT" ]; then
+            echo "FCM_SERVICE_ACCOUNT secret is not set; skipping push." >&2
+            exit 0
+          fi
+          printf '%s' "$FCM_SERVICE_ACCOUNT" > "$RUNNER_TEMP/fcm-sa.json"
+          FCM_SERVICE_ACCOUNT_FILE="$RUNNER_TEMP/fcm-sa.json" python tools/send_update_push.py

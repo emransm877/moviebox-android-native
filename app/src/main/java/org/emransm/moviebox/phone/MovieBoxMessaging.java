@@ -24,7 +24,7 @@ import java.util.Map;
  * No per-device token storage is needed — topic fan-out reaches every install.
  */
 public final class MovieBoxMessaging extends FirebaseMessagingService {
-    static final String TOPIC = "updates";
+    static final String TOPIC = "updates-phone";
     static final String CHANNEL = "moviebox-updates";
     static final String EXTRA_CHECK = "moviebox_check_update";
     private static final int NOTIFICATION_ID = 42001;
