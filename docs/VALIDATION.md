@@ -14,13 +14,13 @@ See the [release notes](releases/0.1.5.md), [validation record](releases/0.1.5-v
 
 ## Version 0.1.4
 
-The current Home image in the README is an actual 0.1.4/build 7 Android 6/API 23 emulator capture after normal release startup with the live catalogue. [Screenshot provenance](images/0.1.4-home-provenance.json) binds its SHA-256 and production APK. It is not owner-phone runtime evidence and does not alter the release-time source archive.
+The 0.1.4 README used a Home screenshot captured on an Android 6 (API 23) emulator after build 7 started normally and loaded the live catalogue. [Screenshot provenance](images/0.1.4-home-provenance.json) binds its SHA-256 and production APK. It is not owner-phone runtime evidence and does not alter the release-time source archive.
 
 [Stable 0.1.4](https://github.com/emransm877/moviebox-android-native/releases/tag/v0.1.4) is published. Its release manifest records source commit, recorded asset digests and metadata-only live verification.
 
 See [0.1.4 scope](releases/0.1.4.md) and [artifact manifest](releases/0.1.4-validation.json). The exact signed APK passed release build/lint, 46 unit tests and 105 Android6/API 23 emulator scenarios. Thirteen fresh visual scenarios and one tutorial-free landscape case passed on the same production APK; independent HQ and owner visual review passed.
 
-The exact published 0.1.3 APK was seeded on a disposable emulator and updated in place to this exact 0.1.4 APK with the retained signer. List, progress, audio/subtitle preferences and recent search survived. This is a real Android installation/update test, not a live GitHub download or owner-phone update. The owner phone remains on 0.1.3. Modern platform Back gestures, Android8+ install-permission UI and broader physical0.1.4 behavior remain unverified.
+The exact published 0.1.3 APK was seeded on a disposable emulator and updated in place to this exact 0.1.4 APK with the retained signer. List, progress, audio/subtitle preferences and recent search survived. This is a real Android installation/update test, not a live GitHub download or owner-phone update. At that time, the owner's phone was still on 0.1.3. Modern Back gestures, the Android 8+ installation permission screen and broader physical device behavior for 0.1.4 remained unverified.
 
 QA uses owned metadata/media, a private signed future-APK fixture that was never installed, and actual native screenshots. An earlier capture harness stalled while cleaning up an animated spinner; the corrected test-only harness passed the complete105-case run. Raw SurfaceFlinger screenshots and first-use tutorial dismissal corrected capture artifacts without editing pixels or changing production code. Public source omits the private APK fixture and campaign recorder; archive scenarios explicitly skip when that fixture is absent.
 
