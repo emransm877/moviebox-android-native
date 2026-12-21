@@ -1,0 +1,15 @@
+package org.emransm.moviebox.phone;
+import android.content.pm.ActivityInfo;import android.graphics.Rect;import android.view.*;import androidx.test.core.app.ActivityScenario;import androidx.test.ext.junit.runners.AndroidJUnit4;import org.junit.Test;import org.junit.runner.RunWith;import static org.junit.Assert.*;import static org.emransm.moviebox.phone.PhoneMediaScenarios.*;
+/** Current layout acceptance: real visible bounds and 48dp design targets, not obsolete padding constants. */
+@RunWith(AndroidJUnit4.class) public final class CurrentPlayerBoundsScenarios {
+ @Test public void landscapeChromeAndTouchTargetsRemainInsidePlayer()throws Exception{
+  try(ActivityScenario<PhoneActivity> s=ActivityScenario.launch(PhoneActivity.class)){
+   BlockFlowScenarios.isolate(s,new SliderPlaybackScenarios.Local());main(s,a->call(a,"openDetail",new Class[]{org.json.JSONObject.class,boolean.class},BlockFlowScenarios.title("qa-current-player-bounds",2),true));waitFor(()->playing(s),10000);main(s,a->a.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));waitFor(()->{boolean[] ready={false};main(s,a->ready[0]=a.getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE);return ready[0];},6000);Thread.sleep(500);
+   main(s,a->{call(a,"showControls",new Class[]{boolean.class},false);View root=(View)field(a,"playerRoot");Rect container=new Rect();assertTrue(root.getGlobalVisibleRect(container));float density=a.getResources().getDisplayMetrics().density;
+    for(String fieldName:new String[]{"playerTopbar","controls"}){View panel=(View)field(a,fieldName);Rect visible=new Rect();assertTrue(fieldName+" visible",panel.getGlobalVisibleRect(visible));assertTrue(fieldName+" fits player",container.contains(visible));assertTrue(fieldName+" not clipped vertically",visible.height()==panel.getHeight());}
+    for(String name:new String[]{"Play or pause","Quality","Audio","Subtitles","Episodes"}){View v=description(root,name);assertNotNull(name,v);assertTrue(name+" shown",v.isShown());assertTrue(name+" 48dp target rounding",v.getWidth()+density>=48*density&&v.getHeight()+density>=48*density);Rect visible=new Rect();assertTrue(v.getGlobalVisibleRect(visible));assertTrue(name+" inside player",container.contains(visible));assertEquals(name+" not horizontally clipped",v.getWidth(),visible.width());assertEquals(name+" not vertically clipped",v.getHeight(),visible.height());}
+   });
+   android.graphics.Bitmap shot=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().getUiAutomation().takeScreenshot();assertNotNull(shot);java.io.File folder=new java.io.File(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().getTargetContext().getExternalFilesDir(null),"current-player-qa");assertTrue(folder.mkdirs()||folder.isDirectory());try(java.io.FileOutputStream output=new java.io.FileOutputStream(new java.io.File(folder,"landscape.png"))){assertTrue(shot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,output));}shot.recycle();
+  }
+ }
+}

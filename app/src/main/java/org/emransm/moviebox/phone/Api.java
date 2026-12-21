@@ -186,7 +186,7 @@ public class Api {
         String cacheKey=subject.getString("subjectId")+":"+season+":"+episode+":"+quality+":"+sourceEpoch.get();
         synchronized(resourceLocks[(cacheKey.hashCode()&Integer.MAX_VALUE)%resourceLocks.length]){
         JSONObject cached=sourceCache.get(cacheKey);Long at=sourceTimes.get(cacheKey);
-        if(cached!=null&&at!=null&&android.os.SystemClock.elapsedRealtime()-at<45000)return cached;
+        if(cached!=null&&at!=null&&android.os.SystemClock.elapsedRealtime()-at<QualityRecovery.CACHE_MS)return cached;
         JSONObject batch=(JSONObject)request("/subject-api/resource",args("host",NATIVE,"subjectId",subject.getString("subjectId"),"page",1,"perPage",20,"all",0,"startPosition",1,"endPosition",1,"pagerMode",season>0?2:0,"resolution",quality,"se",season,"epFrom",episode,"epTo",episode),null,true);
         if(sourceCache.size()>64){sourceCache.clear();sourceTimes.clear();}
         // Empty/transient availability must not remain sticky for 45 seconds.
@@ -232,7 +232,7 @@ public class Api {
     private List<JSONObject> playableBatch(JSONObject subject,int season,int episode,int preferredQuality,JSONObject batch)throws Exception {
         if(!(batch.opt("list") instanceof JSONArray)||batch.has("collectionResolutions")&&!(batch.opt("collectionResolutions") instanceof JSONArray))throw new IOException("Video source metadata could not be read. Please retry.");
         int type=subject.optInt("subjectType");Set<Integer> locked=new HashSet<>();
-        JSONArray qualities=batch.optJSONArray("collectionResolutions");if(qualities!=null)for(int i=0;i<qualities.length();i++){JSONObject q=qualities.optJSONObject(i);if(q==null)throw new IOException("Video source metadata could not be read. Please retry.");if(q.optInt("requireMemberType")>0)locked.add(q.optInt("resolution"));}
+        JSONArray qualities=batch.optJSONArray("collectionResolutions");if(qualities!=null)for(int i=0;i<qualities.length();i++){JSONObject q=qualities.optJSONObject(i);if(q==null)throw new IOException("Video source metadata could not be read. Please retry.");if(q.optInt("requireMemberType")>0||q.optBoolean("vipLocked"))locked.add(q.optInt("resolution"));}
         List<JSONObject> sources=new ArrayList<>();JSONArray list=batch.optJSONArray("list");
         if(list!=null)for(int i=0;i<list.length();i++){JSONObject row=list.optJSONObject(i);if(row==null||row.has("resourceLink")&&!row.isNull("resourceLink")&&!(row.opt("resourceLink") instanceof String))throw new IOException("Video source metadata could not be read. Please retry.");int q=row.optInt("resolution",batch.optInt("resolution",preferredQuality));
             if(locked.contains(q)||!Policies.eligibleResource(type,season,episode,row.optInt("se"),row.optInt("ep"),row.optInt("requireMemberType"),row.optBoolean("vipLocked"),q,row.optLong("size"),row.optLong("duration"))||!row.optString("resourceLink").startsWith("https://"))continue;
@@ -240,21 +240,45 @@ public class Api {
         }
         Collections.sort(sources,(a,b)->Integer.compare(b.optInt("resolution"),a.optInt("resolution")));return sources;
     }
+    static final class QualityOptions extends ArrayList<JSONObject> {
+        final boolean canRefresh;
+        QualityOptions(Collection<JSONObject> rows, boolean canRefresh) {
+            super(rows);
+            this.canRefresh=canRefresh;
+        }
+    }
     public List<JSONObject> playback(JSONObject subject,int season,int episode) throws Exception {
         warm();int type=subject.optInt("subjectType");if(type==1){season=0;episode=0;}else if(type==2&&(season<1||episode<1))throw new IOException("Choose a season and episode first.");
         JSONObject first=resources(subject,season,episode,1080);if(!(first.opt("list") instanceof JSONArray)||first.has("collectionResolutions")&&!(first.opt("collectionResolutions") instanceof JSONArray))throw new IOException("Video source metadata could not be read. Please retry.");Map<Integer,JSONObject> selected=new TreeMap<>(Collections.reverseOrder());Set<Integer> locked=new HashSet<>(),allowed=new HashSet<>();
-        JSONArray qualities=first.optJSONArray("collectionResolutions");if(qualities!=null)for(int i=0;i<qualities.length();i++){JSONObject row=qualities.getJSONObject(i);int q=row.optInt("resolution");if(row.optInt("requireMemberType")>0)locked.add(q);else if(q>0&&q<=2160)allowed.add(q);}
+        JSONArray qualities=first.optJSONArray("collectionResolutions");if(qualities!=null)for(int i=0;i<qualities.length();i++){JSONObject row=qualities.getJSONObject(i);int q=row.optInt("resolution");if(row.optInt("requireMemberType")>0||row.optBoolean("vipLocked"))locked.add(q);else if(q>0&&q<=2160)allowed.add(q);}
         List<JSONObject> batches=new ArrayList<>();batches.add(first);Exception lookupFailure=null;
         // Additional quality lookup is bounded; a failure never discards the first usable source.
-        for(int q:allowed)if(q!=1080)try{batches.add(resources(subject,season,episode,q));}catch(Exception failure){lookupFailure=failure;}
+        allowed.removeAll(locked);
+        boolean canRefresh=locked.isEmpty();
+        for(int q:allowed)if(q!=1080)try{
+            batches.add(resources(subject,season,episode,q));
+        }catch(Exception failure){
+            lookupFailure=failure;
+            if(!QualityRecovery.transientFailure(failure)){canRefresh=false;break;}
+        }
+        for(JSONObject batch:batches){
+            JSONArray advertised=batch.optJSONArray("collectionResolutions");
+            if(advertised!=null)for(int n=0;n<advertised.length();n++){
+                JSONObject option=advertised.getJSONObject(n);
+                if(option.optBoolean("vipLocked")||option.optInt("requireMemberType")>0){
+                    locked.add(option.optInt("resolution"));canRefresh=false;
+                }
+            }
+        }
         for(JSONObject batch:batches){JSONArray list=batch.optJSONArray("list");if(list==null)continue;for(int i=0;i<list.length();i++){
             JSONObject row=list.getJSONObject(i);int q=row.optInt("resolution",batch.optInt("resolution"));
+            if(row.optBoolean("vipLocked")||row.optInt("requireMemberType")>0)canRefresh=false;
             if(locked.contains(q)||!Policies.eligibleResource(type,season,episode,row.optInt("se"),row.optInt("ep"),row.optInt("requireMemberType"),row.optBoolean("vipLocked"),q,row.optLong("size"),row.optLong("duration")))continue;
             String link=row.optString("resourceLink");if(!link.startsWith("https://"))continue;
             JSONObject old=selected.get(q);if(old==null||row.optLong("size")>old.optLong("size"))selected.put(q,row);
             resourceContext.put(subject.optString("subjectId")+":"+row.optString("resourceId"),row);
         }}
-        if(selected.isEmpty()){if(lookupFailure!=null)throw lookupFailure;throw new NoSourcesException();}return new ArrayList<>(selected.values());
+        if(selected.isEmpty()){if(lookupFailure!=null&&canRefresh)throw lookupFailure;throw new NoSourcesException();}return new QualityOptions(selected.values(),canRefresh);
     }
     public List<JSONObject> captions(JSONObject subject,JSONObject stream) throws Exception {
         JSONArray ext=stream.optJSONArray("extCaptions");if(ext!=null&&ext.length()>0)return items(ext);

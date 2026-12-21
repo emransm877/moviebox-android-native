@@ -1,12 +1,24 @@
 # Validation scope
 
+## Version 0.1.5 — Community preview
+
+**Episode alerts and the daily roundup are paused.** The catalogue service is declining requests from the notification server. “Show alerts connected” confirms that your preferences reached the server. The release webhook passed a signed GitHub ping. Delivery of the first public release alert remains unverified. Use **Me → Check for updates** to check manually.
+
+The signed APK passed 75 release unit tests and Android lint. On Android 16 (API 36), 21 emulator cases passed initially. The picker test passed after the fullscreen tutorial was acknowledged. The same signed APK passed an in-place upgrade from 0.1.4 with the saved library digest unchanged. Its eight legal assets matched the source.
+
+Notification checks covered permission policy, registration and opt-out acknowledgements, controlled artwork rendering, and a separate real direct Firebase message. One isolated emulator received that message and opened the intended episode link on tap. The notification screenshots use a controlled fixture. They do not establish network delivery.
+
+The owner's in-app update, physical device performance, visual permission prompt and automatic notification delivery remain unverified. The webhook ping tested signature validation only.
+
+See the [release notes](releases/0.1.5.md), [validation record](releases/0.1.5-validation.json) and [capture details](images/0.1.5-capture-provenance.json).
+
 ## Version 0.1.4
 
 The current Home image in the README is an actual 0.1.4/build 7 Android 6/API 23 emulator capture after normal release startup with the live catalogue. [Screenshot provenance](images/0.1.4-home-provenance.json) binds its SHA-256 and production APK. It is not owner-phone runtime evidence and does not alter the release-time source archive.
 
 [Stable 0.1.4](https://github.com/emransm877/moviebox-android-native/releases/tag/v0.1.4) is published. Its release manifest records source commit, recorded asset digests and metadata-only live verification.
 
-See [0.1.4 scope](releases/0.1.4.md) and [artifact manifest](releases/0.1.4-validation.json). The exact signed APK passed release build/lint, 46 unit tests and 105 Android6/API23 emulator scenarios. Thirteen fresh visual scenarios and one tutorial-free landscape case passed on the same production APK; independent HQ and owner visual review passed.
+See [0.1.4 scope](releases/0.1.4.md) and [artifact manifest](releases/0.1.4-validation.json). The exact signed APK passed release build/lint, 46 unit tests and 105 Android6/API 23 emulator scenarios. Thirteen fresh visual scenarios and one tutorial-free landscape case passed on the same production APK; independent HQ and owner visual review passed.
 
 The exact published 0.1.3 APK was seeded on a disposable emulator and updated in place to this exact 0.1.4 APK with the retained signer. List, progress, audio/subtitle preferences and recent search survived. This is a real Android installation/update test, not a live GitHub download or owner-phone update. The owner phone remains on 0.1.3. Modern platform Back gestures, Android8+ install-permission UI and broader physical0.1.4 behavior remain unverified.
 
@@ -24,7 +36,7 @@ Broader physical playback, exact complete upstream UI/feature parity and other d
 
 ## Version 0.1.2
 
-See [0.1.2 release scope](releases/0.1.2.md). The exact signed APK passed 35 unit tests, 53 scoped API23 emulator scenarios, eight updater scenarios and two in-place-upgrade probes. Physical0.1.2 and live-service coverage remain unverified; previous physical results do not transfer to this candidate.
+See [0.1.2 release scope](releases/0.1.2.md). The exact signed APK passed 35 unit tests, 53 scoped API 23 emulator scenarios, eight updater scenarios and two in-place-upgrade probes. Physical 0.1.2 and live-service coverage remain unverified; previous physical results do not transfer to this candidate.
 
 ## Version 0.1.1
 

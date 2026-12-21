@@ -13,3 +13,5 @@ gradlew.bat text eol=crlf
 *.png binary
 *.webp binary
 *.mp4 binary
+
+app/src/main/assets/licenses/*.txt text eol=lf

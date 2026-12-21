@@ -54,13 +54,13 @@ public class PhoneGestureSheetScenarios {
         for(AccessibilityNodeInfo node:root.findAccessibilityNodeInfosByText(value)){if(node.getText()==null||!value.contentEquals(node.getText()))continue;AccessibilityNodeInfo target=node;for(int level=0;target!=null&&level<4;level++,target=target.getParent()){if(target.isClickable()){clicked=target.performAction(AccessibilityNodeInfo.ACTION_CLICK);break;}}if(clicked)break;}
         assertTrue("Sheet action clickable: "+value,clicked);
     }
-    private static void open(ActivityScenario<PhoneActivity> scenario,String description)throws Exception {main(scenario,a->{call(a,"showControls",new Class[]{boolean.class},false);View action=PhoneMediaScenarios.description((View)field(a,"root"),description);assertNotNull("Player action present: "+description,action);assertTrue(action.isShown());assertTrue(action.performClick());});}
+    private static void open(ActivityScenario<PhoneActivity> scenario,String description)throws Exception {main(scenario,a->{call(a,"showControls",new Class[]{boolean.class},false);View action=PhoneMediaScenarios.description((View)field(a,"root"),description);assertNotNull("Player action present: "+description,action);assertTrue("Visible action: "+description,action.isShown());assertTrue("Clickable action: "+description,action.performClick());});}
     @Test public void fullscreenRotationReturnsBrowsingToPortrait()throws Exception {
         try(ActivityScenario<PhoneActivity> scenario=ActivityScenario.launch(PhoneActivity.class)){
-            start(scenario,Uri.fromFile(fixture()).toString());waitFor(()->playing(scenario),15000);main(scenario,a->call(a,"showControls",new Class[]{boolean.class},false));Thread.sleep(300);capture("qa-player-portrait.png");open(scenario,"Rotate fullscreen");
+            start(scenario,Uri.fromFile(fixture()).toString());waitFor(()->playing(scenario),15000);main(scenario,a->call(a,"showControls",new Class[]{boolean.class},false));Thread.sleep(300);capture("qa-player-portrait.png");open(scenario,"Portrait fullscreen");
             waitFor(()->{boolean[] landscape={false};main(scenario,a->landscape[0]=a.getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE);return landscape[0];},6000);
             main(scenario,a->call(a,"showControls",new Class[]{boolean.class},false));Thread.sleep(300);capture("qa-player-landscape.png");
-            open(scenario,"Back to details");
+            open(scenario,"Back to browsing");
             waitFor(()->{boolean[] portrait={false};main(scenario,a->portrait[0]=a.getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_PORTRAIT&&field(a,"player")==null);return portrait[0];},6000);
         }
     }
@@ -90,21 +90,101 @@ public class PhoneGestureSheetScenarios {
             main(scenario,a->{call(a,"leavePlayer",new Class[]{});assertEquals("Leaving restores original window brightness",originalBrightness[0],a.getWindow().getAttributes().screenBrightness,.005f);});
         }finally{audio.setStreamVolume(AudioManager.STREAM_MUSIC,originalVolume,0);}
     }
+    private static void pinchIn(View view){
+        long t=SystemClock.uptimeMillis();float w=view.getWidth(),y=view.getHeight()*.42f;
+        event(view,t,t,MotionEvent.ACTION_DOWN,w*.2f,y);
+        multi(view,t,t+5,MotionEvent.ACTION_POINTER_DOWN|(1<<MotionEvent.ACTION_POINTER_INDEX_SHIFT),w*.2f,w*.8f,y);
+        for(int i=1;i<=12;i++)multi(view,t,t+10+i*12,MotionEvent.ACTION_MOVE,w*(.2f+i*.017f),w*(.8f-i*.017f),y);
+        multi(view,t,t+165,MotionEvent.ACTION_POINTER_UP|(1<<MotionEvent.ACTION_POINTER_INDEX_SHIFT),w*.4f,w*.6f,y);
+        event(view,t,t+180,MotionEvent.ACTION_MOVE,w*.72f,y*.4f);
+        event(view,t,t+195,MotionEvent.ACTION_UP,w*.72f,y*.4f);
+    }
+    @Test public void fullscreenPinchFillsThenFitsAndVerticalSwipesStillWork()throws Exception{
+        AudioManager sound=(AudioManager)InstrumentationRegistry.getInstrumentation().getTargetContext().getSystemService(Context.AUDIO_SERVICE);
+        int original=sound.getStreamVolume(AudioManager.STREAM_MUSIC);
+        try(ActivityScenario<PhoneActivity> scenario=ActivityScenario.launch(PhoneActivity.class)){
+            main(scenario,a->put(a,"api",new QualityRecoveryScenarios.Feed()));
+            start(scenario,Uri.fromFile(fixture()).toString());waitFor(()->playing(scenario),15000);
+            open(scenario,"Portrait fullscreen");
+            waitFor(()->{boolean[] wide={false};main(scenario,a->wide[0]=a.getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE);return wide[0];},6000);
+            Thread.sleep(450);
+            main(scenario,a->{
+                View surface=description((View)field(a,"root"),"Show player controls");
+                assertNotNull(surface);assertTrue(surface.isShown());
+                PlayerView pv=(PlayerView)field(a,"video");
+                ExoPlayer player=(ExoPlayer)field(a,"player");player.pause();player.seekTo(7500);
+                WindowManager.LayoutParams attrs=a.getWindow().getAttributes();attrs.screenBrightness=.35f;a.getWindow().setAttributes(attrs);
+                PlayerVolume volume=(PlayerVolume)field(a,"playerVolume");
+                float before=volume.level();
+                pinch(surface);
+                assertEquals(AspectRatioFrameLayout.RESIZE_MODE_ZOOM,pv.getResizeMode());
+                assertEquals(1f,frame(a).getScaleX(),.01f);
+                swipe(surface,.16f,.72f,.32f);
+                float light=a.getWindow().getAttributes().screenBrightness;
+                assertTrue(light>.35f);assertEquals(before,volume.level(),.01f);
+                swipe(surface,.84f,before>.5f?.28f:.72f,before>.5f?.72f:.28f);
+                float adjusted=volume.level();assertTrue(Math.abs(before-adjusted)>.01f);
+                pinchIn(surface);
+                assertEquals(AspectRatioFrameLayout.RESIZE_MODE_FIT,pv.getResizeMode());
+                assertEquals(light,a.getWindow().getAttributes().screenBrightness,.01f);
+                assertEquals(adjusted,volume.level(),.01f);assertEquals(7500L,player.getCurrentPosition(),250);
+                assertFalse(player.getPlayWhenReady());assertFalse((Boolean)field(a,"swipeSeeking"));
+            });
+        }finally{sound.setStreamVolume(AudioManager.STREAM_MUSIC,original,0);}
+    }
+    @Test public void plainSubtitlesDefaultToFourteenPixelsAndHonorSavedSize()throws Exception{
+        try(ActivityScenario<PhoneActivity> scenario=ActivityScenario.launch(PhoneActivity.class)){
+            main(scenario,a->put(a,"api",new QualityRecoveryScenarios.Feed()));
+            start(scenario,Uri.fromFile(fixture()).toString());waitFor(()->playing(scenario),15000);
+            main(scenario,a->{
+                androidx.media3.ui.SubtitleView subtitles=((PlayerView)field(a,"video")).getSubtitleView();
+                if(((Library)field(a,"library")).settings().has("subtitleSize"))PhoneActivity.styleSubtitles(subtitles,14);
+                assertEquals(14f,((Number)field(subtitles,"defaultTextSize")).floatValue(),.01f);
+                androidx.media3.ui.CaptionStyleCompat style=(androidx.media3.ui.CaptionStyleCompat)field(subtitles,"style");
+                assertEquals(0,style.backgroundColor);assertEquals(0,style.windowColor);
+                assertFalse((Boolean)field(subtitles,"applyEmbeddedStyles"));
+                assertFalse((Boolean)field(subtitles,"applyEmbeddedFontSizes"));
+                PhoneActivity.styleSubtitles(subtitles,28);
+                assertEquals(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,28f,a.getResources().getDisplayMetrics()),((Number)field(subtitles,"defaultTextSize")).floatValue(),.1f);
+            });
+        }
+    }
+    @Test public void optionalOwned4kDecode()throws Exception{
+        File clip=new File(InstrumentationRegistry.getInstrumentation().getTargetContext().getExternalFilesDir(null),"qa-uhd.mp4");
+        org.junit.Assume.assumeTrue("Local generated UHD fixture required",clip.isFile());
+        try(ActivityScenario<PhoneActivity> scenario=ActivityScenario.launch(PhoneActivity.class)){
+            main(scenario,a->put(a,"api",new QualityRecoveryScenarios.Feed()));
+            start(scenario,Uri.fromFile(clip).toString());waitFor(()->playing(scenario),15000);
+            waitFor(()->position(scenario)>350,8000);
+            main(scenario,a->{
+                ExoPlayer player=(ExoPlayer)field(a,"player");
+                assertEquals(3840,player.getVideoSize().width);assertEquals(2160,player.getVideoSize().height);
+                assertTrue(player.getVideoDecoderCounters().renderedOutputBufferCount>0);
+            });
+        }
+    }
     @Test public void twoFingerPinchAndDragTransformVideoAndFitResetsIt()throws Exception {
         try(ActivityScenario<PhoneActivity> scenario=ActivityScenario.launch(PhoneActivity.class)){
             start(scenario,Uri.fromFile(fixture()).toString());waitFor(()->playing(scenario),15000);
             main(scenario,a->pinch((View)field(a,"video")));main(scenario,a->assertTrue("Two-finger pinch visibly scales decoded video",frame(a).getScaleX()>1.1f));
             main(scenario,a->pan((View)field(a,"video")));main(scenario,a->assertTrue("Drag pans zoomed video",Math.abs(frame(a).getTranslationX())>5||Math.abs(frame(a).getTranslationY())>5));
-            open(scenario,"More playback options");clickText("Playback options","Fit screen");
+            open(scenario,"More");clickText("Playback options","Fit screen");
             main(scenario,a->{assertEquals(1f,frame(a).getScaleX(),.01f);assertEquals(0f,frame(a).getTranslationX(),1f);assertEquals(0f,frame(a).getTranslationY(),1f);assertEquals(AspectRatioFrameLayout.RESIZE_MODE_FIT,((PlayerView)field(a,"video")).getResizeMode());});assertTrue(playing(scenario));
         }
     }
     @Test public void nativePickersStayBoundedBackDismissesAndQualitySwitchKeepsPosition()throws Exception {
         try(ActivityScenario<PhoneActivity> scenario=ActivityScenario.launch(PhoneActivity.class)){
+            main(scenario,a->put(a,"api",new QualityRecoveryScenarios.Feed()));
             start(scenario,Uri.fromFile(fixture()).toString());waitFor(()->playing(scenario),15000);
             main(scenario,a->{List<JSONObject> sources=new ArrayList<>((List<JSONObject>)field(a,"streams"));sources.add(new JSONObject(sources.get(0).toString()).put("resolution",720));put(a,"streams",sources);put(a,"currentAudio",null);JSONObject subject=(JSONObject)field(a,"subject");subject.put("subjectType",2);put(a,"season",1);put(a,"episode",1);TreeMap<Integer,int[]> seasons=(TreeMap<Integer,int[]>)field(a,"seasons");seasons.put(1,new int[]{1,2,4});seasons.put(2,new int[]{1,3});call(a,"startStream",new Class[]{long.class,boolean.class,File.class},12000L,true,null);});waitFor(()->playing(scenario),10000);waitFor(()->position(scenario)>12000,5000);
+            // Portrait exposes an inline episode strip. Test the four sheets in fullscreen.
+            open(scenario,"Portrait fullscreen");
+            waitFor(()->{boolean[] landscape={false};main(scenario,a->landscape[0]=a.getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE);return landscape[0];},6000);
             String[][] pickers={{"Quality","Video quality"},{"Audio","Audio"},{"Subtitles","Subtitles"},{"Episodes","Seasons & episodes"}};
-            for(String[] picker:pickers){open(scenario,picker[0]);AccessibilityNodeInfo root=sheet(picker[1]);Rect bounds=new Rect();root.getBoundsInScreen(bounds);int screen=InstrumentationRegistry.getInstrumentation().getTargetContext().getResources().getDisplayMetrics().heightPixels;assertTrue("Picker fits a bounded portion of the screen: "+picker[0],bounds.height()<screen*.86f);Thread.sleep(300);capture("qa-sheet-"+picker[0]+".png");InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);InstrumentationRegistry.getInstrumentation().waitForIdleSync();main(scenario,a->assertNotNull("Back dismisses picker without closing player",field(a,"player")));assertTrue("Playback continues after picker",playing(scenario));}
+            for(String[] picker:pickers){open(scenario,picker[0]);
+                waitFor(()->{boolean[] attached={false};main(scenario,a->attached[0]=!((java.util.Map<?,?>)field(a,"openSheets")).isEmpty());return attached[0];},3000);
+                AccessibilityNodeInfo root=sheet(picker[1]);Rect bounds=new Rect();root.getBoundsInScreen(bounds);int screen=InstrumentationRegistry.getInstrumentation().getTargetContext().getResources().getDisplayMetrics().heightPixels;assertTrue("Picker fits a bounded portion of the screen: "+picker[0],bounds.height()<screen*.86f);Thread.sleep(300);capture("qa-sheet-"+picker[0]+".png");assertTrue("System Back",InstrumentationRegistry.getInstrumentation().getUiAutomation().performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK));InstrumentationRegistry.getInstrumentation().waitForIdleSync();waitFor(()->{boolean[] back={false};main(scenario,a->back[0]=a.hasWindowFocus()&&((java.util.Map<?,?>)field(a,"openSheets")).isEmpty());return back[0];},4000);
+                main(scenario,a->assertNotNull("Back dismisses picker without closing player",field(a,"player")));assertTrue("Playback continues after picker",playing(scenario));}
             long before=position(scenario);open(scenario,"Quality");clickText("Video quality","720p");waitFor(()->playing(scenario),10000);assertTrue("Quality change preserves playback position",position(scenario)>=before-750);main(scenario,a->assertEquals(1,field(a,"streamIndex")));
         }
     }

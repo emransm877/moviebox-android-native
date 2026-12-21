@@ -1,0 +1,71 @@
+{
+  "version": "0.1.5",
+  "internal_build": 8,
+  "apk_sha256": "e3b03b0a732c0b627bed3dd717bac04d31f9ab8b982997b43276562372324666",
+  "artifact_bytes": 9276109,
+  "signer_sha256": "a9213dcf85e0d6b8229cec0d9dea4d928923c4f65f21d917a9205ac601a9030e",
+  "captures": [
+    {
+      "file": "0.1.5-home-emulator.png",
+      "sha256": "a26e2c46f95a8b481e983c1a44fc727c74b29983f06b8100ee9622226811c1e0",
+      "width": 1080,
+      "height": 2340,
+      "environment": "emulator",
+      "caption": "Home after a fresh start, showing the live catalogue.",
+      "method": "Unedited capture of the signed 0.1.5 build 8 APK on an Android 16 (API 36) emulator.",
+      "apk_sha256": "e3b03b0a732c0b627bed3dd717bac04d31f9ab8b982997b43276562372324666",
+      "capturedOn": "2026-12-22"
+    },
+    {
+      "file": "0.1.5-notifications-emulator.png",
+      "sha256": "adb8a5f2df48ed02e192e9bcc2119317e70c07845c96c25f152b1878d74cbe9b",
+      "width": 1080,
+      "height": 2340,
+      "environment": "emulator",
+      "caption": "Notification preferences with optional consent controls.",
+      "method": "Unedited capture of the signed 0.1.5 build 8 APK on an Android 16 (API 36) emulator.",
+      "apk_sha256": "e3b03b0a732c0b627bed3dd717bac04d31f9ab8b982997b43276562372324666",
+      "capturedOn": "2026-12-22"
+    },
+    {
+      "file": "0.1.5-about-emulator.png",
+      "sha256": "851c64ed9ce4b533d12ea4f37d4ff42c361561241e1c343847e4fa4dfe136c4e",
+      "width": 1080,
+      "height": 2340,
+      "environment": "emulator",
+      "caption": "About MovieBox with version and license information.",
+      "method": "Unedited capture of the signed 0.1.5 build 8 APK on an Android 16 (API 36) emulator.",
+      "apk_sha256": "e3b03b0a732c0b627bed3dd717bac04d31f9ab8b982997b43276562372324666",
+      "capturedOn": "2026-12-22"
+    },
+    {
+      "file": "0.1.5-notification-collapsed-emulator.png",
+      "sha256": "383cb65529d913648249e28dd585fc3ee932735fb229df1cc155676f6e8e0368",
+      "width": 1080,
+      "height": 2340,
+      "environment": "fixture",
+      "caption": "Collapsed notification with matched catalogue artwork in a controlled test.",
+      "method": "Unedited capture of the signed 0.1.5 build 8 APK on an Android 16 (API 36) emulator.",
+      "apk_sha256": "e3b03b0a732c0b627bed3dd717bac04d31f9ab8b982997b43276562372324666",
+      "capturedOn": "2026-12-22"
+    },
+    {
+      "file": "0.1.5-notification-expanded-emulator.png",
+      "sha256": "18f40f55989e4c4b840ccc2110d39ad2c4a6557c27c483441287f447cd592268",
+      "width": 1080,
+      "height": 2340,
+      "environment": "fixture",
+      "caption": "Expanded notification with matched catalogue artwork in a controlled test.",
+      "method": "Unedited capture of the signed 0.1.5 build 8 APK on an Android 16 (API 36) emulator.",
+      "apk_sha256": "e3b03b0a732c0b627bed3dd717bac04d31f9ab8b982997b43276562372324666",
+      "capturedOn": "2026-12-22"
+    }
+  ],
+  "screenshots_are_not_network_delivery_evidence": true,
+  "owner_phone": "The physical phone remains on 0.1.4 pending the owner’s in-app update.",
+  "image_pixels_edited": false,
+  "capture_date": "2026-12-22",
+  "notification_artwork": "Fetched by app from validated matched catalogue cover; no ownership claim.",
+  "status": "CURRENT_COMMUNITY_PREVIEW",
+  "publication_eligibility": "Community preview with physical operation and live distribution checks pending."
+}

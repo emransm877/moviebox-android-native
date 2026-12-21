@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.5 — Community preview, build 8
+
+- Home rotates up to eight recent Hollywood and Bollywood movies and series. MovieBox checks for an available stream before including a title. The slider hides when no titles qualify. Availability can change after the check.
+- Home artwork extends behind the status bar while the search and navigation controls stay accessible.
+- Subtitles default to 14 px text with a transparent background. Your saved size takes precedence.
+- In fullscreen, pinch to switch between Fill and Fit. Vertical swipes still control brightness and volume.
+- The quality menu can retry temporary 480p-only results without interrupting playback. It lists eligible 2160p streams when available.
+- Share a title or a specific season and episode. Opening a link retains progress for the selected episode.
+- Review privacy information, dependency versions and license texts offline under **Me → About MovieBox**.
+- Manage optional Firebase notifications under **Me → Notifications**. Notifications start off. Android 13 and newer also require system permission.
+
+**Episode alerts and the daily roundup are paused.** The catalogue service is declining requests from the notification server. “Show alerts connected” confirms that your preferences reached the server. The release webhook passed a signed GitHub ping. Delivery of the first public release alert remains unverified. Use **Me → Check for updates** to check manually.
+
+[Release notes and validation](docs/releases/0.1.5.md)
 ## 0.1.4 - 2026-11-26
 
 - Align portrait resource controls and keep season/episode choices in one compact row.

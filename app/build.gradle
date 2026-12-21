@@ -1,9 +1,41 @@
 plugins { id 'com.android.application' }
+// Caller-owned Firebase client config is read locally and never committed.
+def firebaseConfigPath = System.getenv('MOVIEBOX_FIREBASE_CONFIG')
+def firebaseConfigFile = firebaseConfigPath ? file(firebaseConfigPath) : null
+def firebaseConfigured = firebaseConfigFile != null && firebaseConfigFile.isFile()
+def registryUrl = System.getenv('MOVIEBOX_PUSH_BACKEND_URL') ?: System.getenv('MOVIEBOX_PUSH_REGISTRY_URL') ?: ''
+if (registryUrl && registryUrl != 'https://moviebox-notifications.emransm877.workers.dev') throw new GradleException('Unexpected MovieBox push registry origin')
+def firebaseResources = layout.buildDirectory.dir('generated/movieboxFirebase/res')
+tasks.register('generateMovieBoxFirebaseConfig') {
+ outputs.dir(firebaseResources)
+ if (firebaseConfigured) inputs.file(firebaseConfigFile)
+ inputs.property('configured', firebaseConfigured)
+ doLast {
+  def directory = firebaseResources.get().dir('values').asFile
+  directory.mkdirs()
+  def values = [:]
+  if (firebaseConfigured) {
+   def config = new groovy.json.JsonSlurper().parse(firebaseConfigFile)
+   if (config.project_info.project_id != 'moviebox-android-43995') throw new GradleException('Unexpected Firebase project')
+   def client = config.client.find { it.client_info.android_client_info.package_name == 'org.emransm.moviebox.phone' }
+   if (!client || !client.api_key || !client.api_key[0].current_key) throw new GradleException('Native MovieBox Firebase client is missing')
+   values.google_app_id = client.client_info.mobilesdk_app_id
+   values.google_api_key = client.api_key[0].current_key
+   values.gcm_defaultSenderId = config.project_info.project_number
+   values.project_id = config.project_info.project_id
+  }
+  def xml = '<resources>\n' + values.collect { key, value -> ' <string name="' + key + '" translatable="false">' + groovy.xml.XmlUtil.escapeXml(value.toString()) + '</string>' }.join('\n') + '\n</resources>\n'
+  new File(directory, 'moviebox_firebase.xml').setText(xml, 'UTF-8')
+ }
+}
+
 android {
  namespace 'org.emransm.moviebox.phone'
  compileSdk 36
- defaultConfig { applicationId 'org.emransm.moviebox.phone'; minSdk 23; targetSdk 35; versionCode 7; versionName '0.1.4'; testInstrumentationRunner 'org.emransm.moviebox.phone.OwnedQaRunner' }
+ defaultConfig { applicationId 'org.emransm.moviebox.phone'; minSdk 23; targetSdk 35; versionCode 8; versionName '0.1.5'; testInstrumentationRunner 'org.emransm.moviebox.phone.OwnedQaRunner' }
  buildFeatures { buildConfig true }
+ defaultConfig { buildConfigField 'boolean', 'FIREBASE_CONFIGURED', firebaseConfigured.toString(); buildConfigField 'String', 'PUSH_REGISTRY_URL', '"' + registryUrl + '"' }
+ sourceSets { main.res.srcDir(firebaseResources) }
  if (System.getenv('MOVIEBOX_PHONE_KEYSTORE')) {
   signingConfigs { release {
    storeFile file(System.getenv('MOVIEBOX_PHONE_KEYSTORE'))
@@ -18,6 +50,7 @@ android {
  testOptions { unitTests.returnDefaultValues = true }
 }
 dependencies {
+ implementation 'com.google.firebase:firebase-messaging:25.1.3'
  implementation 'androidx.recyclerview:recyclerview:1.3.2'
  implementation 'androidx.media3:media3-exoplayer:1.8.1'
  implementation 'androidx.media3:media3-exoplayer-hls:1.8.1'
@@ -29,3 +62,5 @@ dependencies {
  androidTestImplementation 'androidx.test:core:1.6.1'
  androidTestImplementation 'androidx.test.ext:junit:1.2.1'
 }
+
+tasks.named('preBuild').configure { dependsOn('generateMovieBoxFirebaseConfig') }

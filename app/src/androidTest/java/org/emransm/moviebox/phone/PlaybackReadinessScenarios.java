@@ -27,11 +27,8 @@ public class PlaybackReadinessScenarios {
         store.removeTitles("history",Collections.singleton("generated-native-phone-fixture"));store.close();
     }
     private static void clickLabel(String value) throws Exception {
-        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
-        AccessibilityNodeInfo root=InstrumentationRegistry.getInstrumentation().getUiAutomation().getRootInActiveWindow();
-        assertNotNull(root);List<AccessibilityNodeInfo> found=root.findAccessibilityNodeInfosByText(value);
-        for(AccessibilityNodeInfo node:found){if(!value.contentEquals(node.getText()==null?"":node.getText()))continue;AccessibilityNodeInfo current=node;for(int n=0;n<4&&current!=null;n++,current=current.getParent())if(current.isClickable()){assertTrue(current.performAction(AccessibilityNodeInfo.ACTION_CLICK));return;}}
-        fail("Clickable sheet label not found: "+value);
+        // Wait for Android to attach the dialog window before locating its row.
+        FullPlaybackScenarios.click(value);
     }
     @Test public void qualityLabelSurvivesLateQualityEnrichment() throws Exception {
         String local=Uri.fromFile(fixture()).toString();

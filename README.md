@@ -6,11 +6,17 @@ The installed app is named **MovieBox**.
 
 [Download the latest APK](https://github.com/emransm877/moviebox-android-native/releases/latest) | [All MovieBox projects](https://emransm877.github.io/moviebox-projects/) | [Report a problem](https://github.com/emransm877/moviebox-android-native/issues)
 
-## Current screen
+## Android 0.1.5 community preview
 
-<img src="docs/images/0.1.4-live-home-emulator.png" alt="MovieBox Android App 0.1.4 build 7 home screen in an Android 6/API 23 emulator, displaying the live catalogue" width="280">
+Build 8 adds [exact episode links](docs/TITLE_LINKS.md), a Home slider that checks stream availability and quality menu retries that preserve playback. Subtitles default to 14 px on a transparent background. Existing size preferences carry over.
 
-Android App  -  **0.1.4 build 7 in an Android 6/API 23 emulator; live catalogue**. This is normal release startup, not a physical-phone capture or injected QA catalogue. [Capture provenance and SHA-256](docs/images/0.1.4-home-provenance.json).
+**Episode alerts and the daily roundup are paused.** The catalogue service is declining requests from the notification server. “Show alerts connected” confirms that your preferences reached the server. The release webhook passed a signed GitHub ping. Delivery of the first public release alert remains unverified. Use **Me → Check for updates** to check manually.
+
+See the [release notes and APK checksum](docs/releases/0.1.5.md) and [validation scope](docs/VALIDATION.md). Check the version shown in Releases before downloading.
+
+<img src="docs/images/0.1.5-home-emulator.png" alt="MovieBox Android 0.1.5 build 8 Home screen showing the live catalogue in an Android 16 emulator" width="280">
+
+Home on a fresh Android 16 (API 36) emulator, captured on 22 December 2026. [Capture details and SHA-256 hashes](docs/images/0.1.5-capture-provenance.json)
 
 ### Historical phone captures
 
@@ -18,8 +24,6 @@ Android App  -  **0.1.4 build 7 in an Android 6/API 23 emulator; live catalogue*
 <img src="docs/images/native-icons.png" alt="Transparent icon choices in MovieBox Android App 0.1.1 build 4" width="280">
 
 Historical 0.1.1 build 4 captures from the maintainer's Android 17 phone. The current layout has changed; these images are not current-build captures.
-
-**Version 0.1.4 (build 7).** [Changes and exact validation scope](docs/releases/0.1.4.md).
 
 ## Get started
 
@@ -43,13 +47,21 @@ signing identity to preserve its library. Uninstalling deletes private app data.
 - Download supported single-file videos for local playback. New downloads use Wi-Fi unless you explicitly allow mobile data for that file.
 - Choose one of ten additional launcher icons under **Me -> App icon**.
 - Check for optional updates under **Me -> Check for updates**. Successful automatic checks are spaced twelve hours apart. Failed or rate-limited checks wait before retrying. Choose Update to download inside MovieBox, then Install to open Android's confirmation. Updates are never forced or installed silently.
+- Open and share a title or an exact season/episode with supported MovieBox links. Browser and Android app defaults may show a chooser; these are not verified Android App Links.
+- Choose optional app-update, followed-show and daily-roundup notifications in **Me -> Notifications**. Notifications start off and need Google Play services; in-app update checks still work without them.
+- Read privacy, the project license and all bundled library license texts offline in **Me -> About MovieBox**.
 - Keep the chosen audio edition when retrying playback or changing episodes after a source failure.
 - See **Coming soon** for a confirmed unavailable movie, with an explicit availability recheck. Connection and authorization failures remain retryable.
 
 The 0.1.3 update removes the native app's 18+ restriction and its Settings switch. It does not include a parental-control guarantee.
 
+## Optional alerts and shared links
 
-The owner phone still has 0.1.3; no agent installed or cleared 0.1.4 on it. Physical 0.1.4 playback, modern Android system-edge gestures and the Android 8+ install-permission dialog remain unverified. The new download interface starts after 0.1.4 is installed; an older installed app keeps its older update interface until then.
+In **Me → Notifications**, enable **Allow notifications** only if you want push alerts. Following a series keeps your list and viewing progress unchanged. Episode alerts and daily roundups are separate opt-in choices and remain paused. Google Play services are required for push.
+
+A release alert opens a fresh check of this project's release metadata. Downloading the APK and confirming installation are separate choices. Version 0.1.4 can check for updates manually and cannot receive the new alerts.
+
+See [links](docs/TITLE_LINKS.md), [notification settings and limits](docs/NOTIFICATIONS.md) and [privacy](docs/PRIVACY.md).
 
 ## Android App or Android patch?
 
@@ -67,6 +79,8 @@ memberships, live channels and complete upstream feature parity are not included
 Title availability, artwork, languages, subtitles and actual qualities depend on
 the external service. Network errors, expired links or missing tracks can occur.
 A source without 720p cannot honestly be relabeled as 720p.
+
+### Earlier versions
 
 Version 0.1.4 passed 46 release unit tests, build/lint and 105 signed Android 6/API 23 emulator scenarios. Thirteen fresh visual scenarios and a tutorial-free landscape check passed on the same APK. Updating the exact published 0.1.3 APK in place preserved an owned saved list, progress, audio/subtitle preferences and recent searches. Independent HQ review and owner visual review passed. These checks use owned media and controlled metadata; they are not proof of every phone or streaming source.
 
@@ -90,8 +104,7 @@ Use **JDK 17**, Android SDK **36**, and the included Gradle wrapper:
 ```
 
 On Windows use `gradlew.bat`. The debug APK is in
-`app/build/outputs/apk/debug/`. CI runs local checks and compiles instrumentation;
-it does not claim physical-device testing or publish signed releases.
+`app/build/outputs/apk/debug/`. Run checks locally. The included manual workflow only runs when separately authorized; it does not claim physical-device testing or publish signed releases.
 [Developer and release guide](docs/DEVELOPMENT.md).
 
 ## Ownership and notices

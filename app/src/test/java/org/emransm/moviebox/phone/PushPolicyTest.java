@@ -1,0 +1,14 @@
+package org.emransm.moviebox.phone;
+import java.util.*;
+import org.junit.Test;
+import static org.junit.Assert.*;
+public class PushPolicyTest {
+    Map<String,String> episode(){Map<String,String> d=new HashMap<>();d.put("type","episode");d.put("event_id","episode:2188973988783817112:5:1");d.put("title","Panchayat");d.put("body","Season 5, episode 1 is newly listed.");d.put("link",TitleLink.url("2188973988783817112",5,1));d.put("subjectId","2188973988783817112");d.put("season","5");d.put("episode","1");return d;}
+    Map<String,String> release(){Map<String,String> d=episode();d.put("type","release");d.put("event_id","release:0.1.5");d.put("version","0.1.5");d.put("sha256",String.join("",Collections.nCopies(64,"a")));d.put("link",PushPolicy.BASE+"android-app/");return d;}
+    @Test public void exactEpisodeLinkAndUnicodeTitleRemainIntact(){Map<String,String>d=episode();d.put("title","পঞ্চায়েত");PushPolicy p=PushPolicy.parse(d);assertNotNull(p);assertEquals(d.get("title"),p.title);assertEquals(TitleLink.url("2188973988783817112",5,1),p.link);}
+    @Test public void cannotSwitchSelectionOrAcceptMediaAddress(){for(String field:new String[]{"subjectId","season","episode","event_id","link"}){Map<String,String>d=episode();d.put(field,"https://evil.example/media.mp4");assertNull(field,PushPolicy.parse(d));}}
+    @Test public void releaseRequiresVersionDigestAndFixedReviewDestination(){assertNotNull(PushPolicy.parse(release()));for(String field:new String[]{"version","sha256","event_id","link"}){Map<String,String>d=release();d.put(field,"https://evil.example/installer.apk");assertNull(field,PushPolicy.parse(d));}}
+    @Test public void rejectsUnknownTypesAndControlText(){Map<String,String>d=episode();d.put("type","install");assertNull(PushPolicy.parse(d));d=episode();d.put("title","Injected\nmessage");assertNull(PushPolicy.parse(d));d=episode();d.put("body","");assertNull(PushPolicy.parse(d));assertNull(PushPolicy.parse(null));}
+    @Test public void dailyDatesMustExistAndStayOnFixedHome(){Map<String,String>d=episode();d.put("type","daily");d.put("event_id","daily:2026-12-05");d.put("link",PushPolicy.BASE);assertNotNull(PushPolicy.parse(d));for(String date:new String[]{"daily:2026-02-30","daily:2026-13-01","daily:2026-12-05/evil","release:0.1.5"}){d.put("event_id",date);assertNull(PushPolicy.parse(d));}}
+    @Test public void optionalArtworkIsValidatedWithoutDroppingText(){Map<String,String>d=episode();d.put("image_url","https://pbcdn.aoneroom.com/image/owned.jpg");assertEquals(d.get("image_url"),PushPolicy.parse(d).imageUrl);d.put("image_url","https://evil.invalid/private");assertNotNull(PushPolicy.parse(d));assertEquals("",PushPolicy.parse(d).imageUrl);d=release();d.put("image_url","https://pbcdn.aoneroom.com/image/owned.jpg");assertEquals("",PushPolicy.parse(d).imageUrl);}
+}

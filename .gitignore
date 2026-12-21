@@ -24,3 +24,9 @@ __pycache__/
 # Optional third-party captured artwork is not redistributed
 app/src/androidTest/assets/actual-*.webp
 app/src/androidTest/assets/native-banner-feed.json
+
+# Caller-owned Firebase configuration and sender credentials
+google-services.json
+push-sender.json
+*-firebase-adminsdk-*.json
+qa-token.txt

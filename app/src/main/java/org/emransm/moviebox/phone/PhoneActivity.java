@@ -56,6 +56,7 @@ public class PhoneActivity extends Activity {
     private ProgressBar buffering;
     private SeekBar seek;private Button pauseButton;private HorizontalScrollView playerSettingsScroll;private boolean keyboardNavigation;private final Map<Dialog,Runnable> openSheets=new HashMap<>();
     private JSONObject subject,currentAudio;
+    private TitleLink pendingTitleLink;
     private final WatchRecommendations watchRecommendations=new WatchRecommendations();
     private String recommendationsTitle="";private boolean recommendationsFamily;
     private WatchRecommendations.Ticket recommendationTicket;private boolean recommendationsLoading,recommendationsFailed;
@@ -72,6 +73,9 @@ public class PhoneActivity extends Activity {
     private String themeKey="obsidian",themeName="Obsidian Cinema",themeLayout="sidebar";
     private List<JSONObject> heroSlides=new ArrayList<>();
     private int heroIndex=0;
+    private final Set<String> failedFeatured=new HashSet<>();
+    private final Set<String> offeredFeatured=new HashSet<>();
+    private long spotlightRetryAt;
     private LinearLayout homeChrome;private HeroHeader heroHeader;
     private boolean visibleControls=false,drawerOpen=false,dragging=false,stopped=false,selectionMode=false,nextHintShown=false;
     private final Set<String> selected=new HashSet<>();private Runnable selectionRefresh;
@@ -85,7 +89,19 @@ public class PhoneActivity extends Activity {
     private <T> void workOn(ExecutorService executor,Work<T> task,Result<T> result,Failure failure){final int request=generation;try{executor.execute(()->{if(request!=generation||Thread.currentThread().isInterrupted())return;try{T value=task.run();ui.post(()->{if(!isFinishing()&&!isDestroyed()&&request==generation)try{result.accept(value);}catch(Exception error){problem(error);}});}catch(Exception error){ui.post(()->{if(!isFinishing()&&!isDestroyed()&&request==generation)failure.accept(error);});}});}catch(RejectedExecutionException busy){failure.accept(new IOException("Please try again in a moment."));}}
     @Override public void onCreate(Bundle saved){super.onCreate(saved);uiScale=1f;ActivityManager memory=(ActivityManager)getSystemService(ACTIVITY_SERVICE);ActivityManager.MemoryInfo capacity=new ActivityManager.MemoryInfo();if(memory!=null)memory.getMemoryInfo(capacity);lowMemoryDevice=memory!=null&&(memory.isLowRamDevice()||memory.getMemoryClass()<=128||capacity.totalMem>0&&capacity.totalMem<=2L*1024*1024*1024);applyMemoryPolicy(lowMemoryDevice);subtitleCache=new SubtitleCache(new File(getFilesDir(),"subtitles"));images.execute(subtitleCache::trim);immersive();
         libraryTransfer=new LibraryTransfer(this,()->library,()->{if(library==null)recreate();else browse("Settings");});
-        try{AppLogos.restore(this);library=new Library(this);library.setSaveFailureListener(error->ui.post(()->{if(!isFinishing()&&!isDestroyed())toast("Changes could not be saved. Free some storage and try again.");}));uiCache=new UiCache(this,lowMemoryDevice,!adultAllowed());api=new Api(library.data.getString("identity"),uiCache,new GuestSession(this,library.data.getString("identity")));api.setFamilyMode(!adultAllowed());final Api startupApi=api;network.execute(startupApi::restoreCachedDetails);library.save();applyTheme();root=new FrameLayout(this);root.setBackgroundColor(bg);setContentView(root);installInsets();browse("Discover");UpdateNotice.check(this,root,()->player!=null,false);}catch(Exception error){if(error instanceof Library.ReadFailure)showLibraryRecovery();else{TextView fallback=new TextView(this);fallback.setText("MovieBox could not start. Your saved data has been kept. Please reopen the app.");setContentView(fallback);}}
+        try{AppLogos.restore(this);library=new Library(this);library.setSaveFailureListener(error->ui.post(()->{if(!isFinishing()&&!isDestroyed())toast("Changes could not be saved. Free some storage and try again.");}));uiCache=new UiCache(this,lowMemoryDevice,!adultAllowed());api=new Api(library.data.getString("identity"),uiCache,new GuestSession(this,library.data.getString("identity")));api.setFamilyMode(!adultAllowed());final Api startupApi=api;network.execute(startupApi::restoreCachedDetails);library.save();applyTheme();root=new FrameLayout(this);root.setBackgroundColor(bg);setContentView(root);installInsets();PushPreferences.initialize(this);browse("Discover");handleTitleIntent(getIntent());UpdateNotice.check(this,root,()->player!=null,false);}catch(Exception error){if(error instanceof Library.ReadFailure)showLibraryRecovery();else{TextView fallback=new TextView(this);fallback.setText("MovieBox could not start. Your saved data has been kept. Please reopen the app.");setContentView(fallback);}}
+    }
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(root!=null&&library!=null&&api!=null)handleTitleIntent(intent);}
+    @Override public void onRequestPermissionsResult(int requestCode,String[] permissions,int[] grants){super.onRequestPermissionsResult(requestCode,permissions,grants);PushPreferences.permissionResult(this,requestCode,grants);}
+    private void handleTitleIntent(Intent intent){
+        String push=PushPreferences.navigation(this,intent);
+        if("release".equals(push)){UpdateNotice.check(this,root,()->player!=null,true);return;}
+        if("daily".equals(push)){browse("Discover");return;}
+        if(intent==null||!Intent.ACTION_VIEW.equals(intent.getAction()))return;
+        TitleLink link=TitleLink.parse(intent.getDataString());
+        if(link==null){toast("This MovieBox link is not valid.");return;}
+        try{JSONObject item=new JSONObject().put("subjectId",link.subjectId).put("subjectType",link.season>0?2:1).put("title","MovieBox");openDetail(item,true,link);}
+        catch(JSONException invalid){toast("This MovieBox link could not be opened.");}
     }
     private void showLibraryRecovery(){
         root=new FrameLayout(this);root.setBackgroundColor(bg);setContentView(root);installInsets();ScrollView scroll=new ScrollView(this);LinearLayout body=column();body.setPadding(dp(24),dp(28),dp(24),dp(28));body.addView(text("Your saved data needs attention",24));body.addView(text("MovieBox could not read My list and watch history. Your original files have been kept. Restore a backup, or save the damaged files before choosing to start fresh.",15));
@@ -93,8 +109,8 @@ public class PhoneActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(libraryTransfer!=null)libraryTransfer.result(request,result,data);}
     void applyMemoryPolicy(boolean low){lowMemoryDevice=low;bitmapCache.resize((low?4:12)*1024*1024);ThreadPoolExecutor tasks=(ThreadPoolExecutor)network;int workers=low?2:4;if(workers>tasks.getMaximumPoolSize())tasks.setMaximumPoolSize(workers);tasks.setCorePoolSize(workers);tasks.setMaximumPoolSize(workers);ThreadPoolExecutor art=(ThreadPoolExecutor)images;int loaders=low?1:2;if(loaders>art.getMaximumPoolSize())art.setMaximumPoolSize(loaders);art.setCorePoolSize(loaders);art.setMaximumPoolSize(loaders);}
-    private void immersive(){getWindow().getDecorView().setSystemUiVisibility(player!=null&&landscapePlayer()?View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY:View.SYSTEM_UI_FLAG_VISIBLE);getWindow().setStatusBarColor(bg);getWindow().setNavigationBarColor(bg);if(root!=null){if(player!=null&&landscapePlayer())root.setPadding(0,0,0,0);root.requestApplyInsets();}}
-    private void installInsets(){if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);root.setOnApplyWindowInsetsListener((view,insets)->{if(player!=null&&landscapePlayer()){view.setPadding(0,0,0,0);view.post(this::updatePlayerDensity);return insets;}int top,bottom,left,right;boolean keyboard=false;if(Build.VERSION.SDK_INT>=30){android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());android.graphics.Insets ime=insets.getInsets(WindowInsets.Type.ime());top=bars.top;bottom=Math.max(bars.bottom,ime.bottom);left=bars.left;right=bars.right;keyboard=insets.isVisible(WindowInsets.Type.ime());}else{top=insets.getSystemWindowInsetTop();bottom=insets.getSystemWindowInsetBottom();left=insets.getSystemWindowInsetLeft();right=insets.getSystemWindowInsetRight();keyboard=bottom>dp(120);}view.setPadding(left,top,right,bottom);if(bottomNav!=null)bottomNav.setVisibility(keyboard||route.equals("Search")?View.GONE:View.VISIBLE);return insets;});root.requestApplyInsets();}
+    private void immersive(){getWindow().getDecorView().setSystemUiVisibility(player!=null&&landscapePlayer()?View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY:homeChrome!=null&&Build.VERSION.SDK_INT<30?View.SYSTEM_UI_FLAG_LAYOUT_STABLE|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN:View.SYSTEM_UI_FLAG_VISIBLE);getWindow().setStatusBarColor(homeChrome==null?bg:Color.TRANSPARENT);getWindow().setNavigationBarColor(bg);if(root!=null){if(player!=null&&landscapePlayer())root.setPadding(0,0,0,0);root.requestApplyInsets();}}
+    private void installInsets(){if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);root.setOnApplyWindowInsetsListener((view,insets)->{if(player!=null&&landscapePlayer()){view.setPadding(0,0,0,0);view.post(this::updatePlayerDensity);return insets;}int top,bottom,left,right;boolean keyboard=false;if(Build.VERSION.SDK_INT>=30){android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());android.graphics.Insets ime=insets.getInsets(WindowInsets.Type.ime());top=bars.top;bottom=Math.max(bars.bottom,ime.bottom);left=bars.left;right=bars.right;keyboard=insets.isVisible(WindowInsets.Type.ime());}else{top=insets.getSystemWindowInsetTop();bottom=insets.getSystemWindowInsetBottom();left=insets.getSystemWindowInsetLeft();right=insets.getSystemWindowInsetRight();keyboard=bottom>dp(120);}view.setPadding(left,homeChrome==null?top:0,right,bottom);if(homeChrome!=null)homeChrome.setPadding(0,top,0,0);if(bottomNav!=null)bottomNav.setVisibility(keyboard||route.equals("Search")?View.GONE:View.VISIBLE);return insets;});root.requestApplyInsets();}
 
     private boolean largeText(){return getResources().getConfiguration().fontScale>1.3f;}
     private int captionHeight(){return Math.max(dp(42),Math.round(12*getResources().getDisplayMetrics().scaledDensity*2.5f)+dp(8));}
@@ -116,7 +132,7 @@ public class PhoneActivity extends Activity {
         if(artworkLoader!=null)artworkLoader.clearTargets();if(heroHeader!=null)heroHeader.stop();heroHeader=null;homeChrome=null;root.removeAllViews();grid=null;activeBrowseKey=null;bottomNav=null;immersive();
         shell=column();root.addView(shell,new FrameLayout.LayoutParams(-1,-1));
         if(heading.equals("Discover")){
-            homeChrome=column();homeChrome.setBackgroundColor(Color.TRANSPARENT);shell.addView(homeChrome,new LinearLayout.LayoutParams(-1,-2));
+            homeChrome=column();immersive();homeChrome.setBackgroundColor(Color.TRANSPARENT);shell.addView(homeChrome,new LinearLayout.LayoutParams(-1,-2));
             LinearLayout top=row();top.setPadding(dp(16),dp(8),dp(16),dp(8));top.addView(brandLogo(),new LinearLayout.LayoutParams(dp(40),dp(48)));
             Button search=button("Search movies and TV shows","Search catalogue",()->browse("Search"));search.setCompoundDrawables(new NavIcon("Search",secondary,dp(18)),null,null,null);search.setCompoundDrawablePadding(dp(10));search.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);search.setTextColor(secondary);search.setSingleLine(false);search.setMaxLines(2);search.setPadding(dp(12),dp(8),dp(12),dp(8));LinearLayout.LayoutParams searchLp=new LinearLayout.LayoutParams(0,-2,1);searchLp.leftMargin=dp(12);top.addView(search,searchLp);search.setBackground(rounded(0x66585b5b));homeChrome.addView(top);
         }else if(!heading.equals("Search")){
@@ -173,7 +189,7 @@ public class PhoneActivity extends Activity {
         if(grid!=null&&state.layout!=null)grid.getLayoutManager().onRestoreInstanceState(state.layout);
         else if(content.getChildCount()>0&&content.getChildAt(0) instanceof ScrollView){ScrollView scroll=(ScrollView)content.getChildAt(0);scroll.post(()->scroll.scrollTo(0,state.scrollY));}
     }
-    private String catalogueFingerprint(List<JSONObject> items){StringBuilder out=new StringBuilder();for(JSONObject item:items){for(String key:new String[]{"subjectId","subjectType","title","releaseDate","genre","imdbRatingValue","countryName"})out.append(item.optString(key)).append('|');out.append(coverUrl(item)).append('|').append(bannerUrl(item));for(String kind:new String[]{"cover","banner"}){JSONObject art=item.optJSONObject(kind);if(art!=null)out.append('|').append(art.optInt("width")).append('x').append(art.optInt("height"));}out.append(';');}return out.toString();}
+    private String catalogueFingerprint(List<JSONObject> items){StringBuilder out=new StringBuilder();for(JSONObject item:items){for(String key:new String[]{"subjectId","subjectType","title","releaseDate","genre","imdbRatingValue","countryName"})out.append(item.optString(key)).append('|');for(String field:HomeSpotlight.FIELDS)out.append(item.optString(field)).append('|');out.append(coverUrl(item)).append('|').append(bannerUrl(item));for(String kind:new String[]{"cover","banner"}){JSONObject art=item.optJSONObject(kind);if(art!=null)out.append('|').append(art.optInt("width")).append('x').append(art.optInt("height"));}out.append(';');}return out.toString();}
     private void showTitles(List<JSONObject> titles,boolean append){titles=allowedTitles(titles);
         if(!append){activeBrowseKey=browseKey();visibleTitles=new ArrayList<>(titles);grid=null;}
         if(!titles.isEmpty()&&!firstCatalogueFrame){firstCatalogueFrame=true;final View measured=content;measured.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener(){public boolean onPreDraw(){if(measured.getViewTreeObserver().isAlive())measured.getViewTreeObserver().removeOnPreDrawListener(this);android.util.Log.i("MovieBoxPerf","first_catalogue_frame_ms="+(SystemClock.elapsedRealtime()-createdAt));return true;}});}
@@ -198,11 +214,14 @@ public class PhoneActivity extends Activity {
             if(added>0)adapter.notifyItemRangeInserted(before,added);status.setText("");if(added>0)grid.post(this::maybeLoadCataloguePage);
         });}catch(Exception error){ui.post(()->{if(request!=generation||isDestroyed())return;catalogueLoading=false;catalogueRetryAfter=SystemClock.elapsedRealtime()+5000;status.setText("Couldn't load more. Scroll again to retry.");});}});}catch(RejectedExecutionException busy){catalogueLoading=false;catalogueRetryAfter=SystemClock.elapsedRealtime()+3000;status.setText("Scroll again to load more titles.");}
     }
+    private void dropFailedFeature(){
+        if(subject!=null&&offeredFeatured.contains(subject.optString("subjectId")))failedFeatured.add(subject.optString("subjectId"));
+    }
     private void mobileHome(List<JSONObject> titles){
-        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setClipToPadding(false);LinearLayout body=column();
-        List<JSONObject> slides=new ArrayList<>(titles);Collections.sort(slides,(a,b)->b.optString("releaseDate").compareTo(a.optString("releaseDate")));if(slides.size()>100)slides=new ArrayList<>(slides.subList(0,100));
-        final List<JSONObject> featured=slides;final int[] index={0};final boolean[] autoScrolling={false};
-        FrameLayout hero=new FrameLayout(this);hero.setBackgroundColor(Color.BLACK);ImageView art=new ImageView(this);art.setScaleType(ImageView.ScaleType.CENTER_CROP);FrameLayout.LayoutParams artLp=new FrameLayout.LayoutParams(-1,-1);artLp.bottomMargin=dp(36);hero.addView(art,artLp);View shade=new View(this);shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,new int[]{0xff101114,0x00101114}));FrameLayout.LayoutParams shadeLp=new FrameLayout.LayoutParams(-1,-1);shadeLp.bottomMargin=dp(36);hero.addView(shade,shadeLp);
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setTag("home-feed");scroll.setClipToPadding(false);LinearLayout body=column();
+        List<JSONObject> pool=HomeSpotlight.picks(titles,failedFeatured,System.currentTimeMillis(),new Random());
+        final List<JSONObject> featured=new ArrayList<>();final int[] index={0};final boolean[] autoScrolling={false};
+        FrameLayout hero=new FrameLayout(this);hero.setBackgroundColor(bg);ImageView art=new SpotlightArtwork(this);FrameLayout.LayoutParams artLp=new FrameLayout.LayoutParams(-1,-1);artLp.bottomMargin=dp(36);hero.addView(art,artLp);View shade=new View(this);shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,new int[]{0xff101114,0x00101114}));FrameLayout.LayoutParams shadeLp=new FrameLayout.LayoutParams(-1,-1);shadeLp.bottomMargin=dp(36);hero.addView(shade,shadeLp);
         View headerShade=new View(this);headerShade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0xb3101114,0x60101114,0x00101114}));hero.addView(headerShade,new FrameLayout.LayoutParams(-1,dp(160),Gravity.TOP));
         int previewWidth=dp(Math.max(250,getResources().getConfiguration().screenWidthDp*.74f));RecyclerView preview=new RecyclerView(this);preview.setPadding(dp(16),0,dp(16),dp(8));preview.setClipToPadding(false);preview.setItemAnimator(null);preview.setItemViewCacheSize(lowMemoryDevice?1:2);LinearLayoutManager previewLayout=new LinearLayoutManager(this,RecyclerView.HORIZONTAL,false);preview.setLayoutManager(previewLayout);
         preview.setAdapter(new RecyclerView.Adapter<FeaturedHolder>(){
@@ -211,11 +230,62 @@ public class PhoneActivity extends Activity {
             public void onViewRecycled(FeaturedHolder holder){holder.mini.setTag(null);holder.mini.setImageDrawable(null);}
             public int getItemCount(){return featured.size();}
         });hero.addView(preview,new FrameLayout.LayoutParams(-1,dp(88),Gravity.BOTTOM));
-        art.setOnClickListener(v->openDetail(featured.get(index[0]),true));
-        Runnable updateArt=()->{JSONObject item=featured.get(index[0]);art.setContentDescription("Play featured artwork, "+item.optString("title"));String banner=bannerUrl(item);String location=banner.isEmpty()?coverUrl(item):banner;art.setScaleType(ImageView.ScaleType.CENTER_CROP);shade.setVisibility(View.VISIBLE);loadImage(art,location,lowMemoryDevice?640:960);};Runnable update=()->{updateArt.run();autoScrolling[0]=true;androidx.recyclerview.widget.LinearSmoothScroller move=new androidx.recyclerview.widget.LinearSmoothScroller(this){@Override protected int getHorizontalSnapPreference(){return SNAP_TO_START;}};move.setTargetPosition(index[0]);previewLayout.startSmoothScroll(move);};preview.addOnScrollListener(new RecyclerView.OnScrollListener(){@Override public void onScrollStateChanged(RecyclerView view,int state){if(state==RecyclerView.SCROLL_STATE_IDLE||state==RecyclerView.SCROLL_STATE_DRAGGING)autoScrolling[0]=false;}@Override public void onScrolled(RecyclerView view,int dx,int dy){if(autoScrolling[0])return;int first=previewLayout.findFirstVisibleItemPosition();if(first<0)return;View child=previewLayout.findViewByPosition(first);int selected=Math.min(featured.size()-1,first+(child!=null&&previewLayout.getDecoratedLeft(child)<-previewWidth/2?1:0));if(selected!=index[0]){index[0]=selected;updateArt.run();}}});updateArt.run();final Runnable[] rotate={null};rotate[0]=()->{if(hero.isAttachedToWindow()){android.view.accessibility.AccessibilityManager accessibility=(android.view.accessibility.AccessibilityManager)getSystemService(ACCESSIBILITY_SERVICE);boolean reduce=android.provider.Settings.Global.getFloat(getContentResolver(),android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,1f)==0f;if(!reduce&&(accessibility==null||!accessibility.isTouchExplorationEnabled())){index[0]=(index[0]+1)%featured.size();update.run();}ui.postDelayed(rotate[0],7000);}};hero.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){public void onViewAttachedToWindow(View v){ui.postDelayed(rotate[0],7000);}public void onViewDetachedFromWindow(View v){ui.removeCallbacks(rotate[0]);}});
+        art.setOnClickListener(v->{if(!featured.isEmpty())openDetail(featured.get(index[0]),true);});
+        Runnable updateArt=()->{JSONObject item=featured.get(index[0]);art.setContentDescription("Play featured artwork, "+item.optString("title"));String banner=bannerUrl(item);String location=banner.isEmpty()?coverUrl(item):banner;shade.setVisibility(View.VISIBLE);loadImage(art,location,lowMemoryDevice?640:960);};Runnable update=()->{updateArt.run();autoScrolling[0]=true;androidx.recyclerview.widget.LinearSmoothScroller move=new androidx.recyclerview.widget.LinearSmoothScroller(this){@Override protected int getHorizontalSnapPreference(){return SNAP_TO_START;}};move.setTargetPosition(index[0]);previewLayout.startSmoothScroll(move);};preview.addOnScrollListener(new RecyclerView.OnScrollListener(){@Override public void onScrollStateChanged(RecyclerView view,int state){if(state==RecyclerView.SCROLL_STATE_IDLE||state==RecyclerView.SCROLL_STATE_DRAGGING)autoScrolling[0]=false;}@Override public void onScrolled(RecyclerView view,int dx,int dy){if(autoScrolling[0]||featured.isEmpty())return;int first=previewLayout.findFirstVisibleItemPosition();if(first<0)return;View child=previewLayout.findViewByPosition(first);int selected=Math.min(featured.size()-1,first+(child!=null&&previewLayout.getDecoratedLeft(child)<-previewWidth/2?1:0));if(selected!=index[0]){index[0]=selected;updateArt.run();}}});final Runnable[] rotate={null};rotate[0]=()->{if(hero.isAttachedToWindow()){android.view.accessibility.AccessibilityManager accessibility=(android.view.accessibility.AccessibilityManager)getSystemService(ACCESSIBILITY_SERVICE);boolean reduce=android.provider.Settings.Global.getFloat(getContentResolver(),android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,1f)==0f;if(featured.size()>1&&!reduce&&(accessibility==null||!accessibility.isTouchExplorationEnabled())){index[0]=(index[0]+1)%featured.size();update.run();}ui.postDelayed(rotate[0],7000);}};hero.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){public void onViewAttachedToWindow(View v){ui.postDelayed(rotate[0],7000);}public void onViewDetachedFromWindow(View v){ui.removeCallbacks(rotate[0]);}});
         // Search and category tabs belong to the artwork composition, rather than a separate opaque row.
-        if(homeChrome!=null){if(homeChrome.getParent() instanceof ViewGroup)((ViewGroup)homeChrome.getParent()).removeView(homeChrome);hero.addView(homeChrome,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP));homeChrome.addOnLayoutChangeListener((v,l,t,rr,b,ol,ot,orr,ob)->{int needed=b+dp(88+16);ViewGroup.LayoutParams heroSize=hero.getLayoutParams();if(heroSize!=null&&heroSize.height<needed){heroSize.height=needed;hero.setLayoutParams(heroSize);}});}
-        int homeHeroHeight=dp(Math.max(320,Math.min(400,getResources().getConfiguration().screenWidthDp*.86f)));body.addView(hero,new LinearLayout.LayoutParams(-1,homeHeroHeight));
+        if(homeChrome!=null){if(homeChrome.getParent() instanceof ViewGroup)((ViewGroup)homeChrome.getParent()).removeView(homeChrome);hero.addView(homeChrome,new FrameLayout.LayoutParams(-1,-2,Gravity.TOP)); }
+        int homeHeroHeight=dp(Math.max(320,Math.min(400,getResources().getConfiguration().screenWidthDp*.86f)));
+        art.setVisibility(View.GONE);preview.setVisibility(View.GONE);shade.setVisibility(View.GONE);
+        body.addView(hero,new LinearLayout.LayoutParams(-1,dp(152)));
+        if(homeChrome!=null){
+            LinearLayout chrome=homeChrome;
+            chrome.addOnLayoutChangeListener((v,l,t,rr,b,ol,ot,orr,ob)->{
+                if(chrome.getParent()!=hero)return;
+                int height=featured.isEmpty()?b:Math.max(homeHeroHeight,b+dp(104));
+                if(height>0&&hero.getLayoutParams().height!=height){hero.getLayoutParams().height=height;hero.requestLayout();}
+            });
+        }
+        // The rest of Home is usable while the first eligible item is being checked.
+        final Api service=api;final int preferred=lowMemoryDevice?720:1080;
+        final JSONObject historySnapshot=new JSONObject();
+        Set<String> seriesIds=new HashSet<>();
+        for(JSONObject row:pool)if(row.optInt("subjectType")==2)seriesIds.add(row.optString("subjectId"));
+        JSONObject savedHistory=library.data.optJSONObject("history");
+        if(savedHistory!=null&&!seriesIds.isEmpty())for(Iterator<String> it=savedHistory.keys();it.hasNext();){
+            String k=it.next();JSONObject entry=savedHistory.optJSONObject(k);
+            JSONObject title=entry==null?null:entry.optJSONObject("subject");
+            if(title!=null&&seriesIds.contains(title.optString("subjectId")))try{
+                historySnapshot.put(k,new JSONObject(entry.toString()));
+            }catch(JSONException ignored){}
+        }
+        class LoadNext implements Runnable {
+            int cursor;
+            public void run(){
+                if(!hero.isAttachedToWindow()||featured.size()>=HomeSpotlight.LIMIT||SystemClock.elapsedRealtime()<spotlightRetryAt)return;
+                while(cursor<pool.size()&&coverUrl(pool.get(cursor)).isEmpty()&&bannerUrl(pool.get(cursor)).isEmpty())cursor++;
+                if(cursor>=pool.size())return;
+                JSONObject pick=pool.get(cursor++);
+                work(()->HomeSpotlight.verified(service,pick,historySnapshot,preferred),verified->{
+                    if(!hero.isAttachedToWindow())return;
+                    if(verified!=null&&!contentBlocked(verified)){
+                        offeredFeatured.add(verified.optString("subjectId"));featured.add(verified);
+                        preview.getAdapter().notifyItemInserted(featured.size()-1);
+                        if(featured.size()==1){
+                            art.setVisibility(View.VISIBLE);preview.setVisibility(View.VISIBLE);shade.setVisibility(View.VISIBLE);
+                            hero.getLayoutParams().height=Math.max(homeHeroHeight,homeChrome.getHeight()+dp(104));hero.requestLayout();
+                            updateArt.run();ui.removeCallbacks(rotate[0]);ui.postDelayed(rotate[0],7000);
+                        }
+                    }
+                    ui.post(this);
+                },failure->{
+                    if(!hero.isAttachedToWindow())return;
+                    if(failure instanceof Api.NoSourcesException){failedFeatured.add(pick.optString("subjectId"));ui.post(this);}
+                    else if(failure instanceof Api.ServiceHttpException&&((Api.ServiceHttpException)failure).status==404)ui.post(this);
+                    else spotlightRetryAt=SystemClock.elapsedRealtime()+60000;
+                });
+            }
+        }
+        hero.post(new LoadNext());
         addHomeCategories(body,titles);
         try{List<JSONObject> history=new ArrayList<>();for(Library.ResumeEntry entry:library.resumeEntries(lowMemoryDevice?12:20))history.add(entry.subject);if(!history.isEmpty())addRail(body,"Continue watching",history,"History");}catch(Exception ignored){}
         List<JSONObject> movies=new ArrayList<>(),series=new ArrayList<>();for(JSONObject item:titles)if(item.optInt("subjectType")==2)series.add(item);else movies.add(item);addRail(body,"New Movies",movies,"Movies");addRail(body,"TV Shows",series,"TV Shows");scroll.addView(body);content.addView(scroll,new LinearLayout.LayoutParams(-1,-1));
@@ -341,19 +411,21 @@ public class PhoneActivity extends Activity {
     private boolean contentBlocked(JSONObject item){return !adultAllowed()&&AdultContentPolicy.markedAdult(item);}
     private List<JSONObject> allowedTitles(List<JSONObject> values){List<JSONObject> safe=new ArrayList<>();for(JSONObject item:values)if(!contentBlocked(item))safe.add(item);return safe;}
     private void openDetail(JSONObject item){openDetail(item,true);}
-    private void openDetail(JSONObject item,boolean autoPlay){
+    private void openDetail(JSONObject item,boolean autoPlay){openDetail(item,autoPlay,null);}
+    private void openDetail(JSONObject item,boolean autoPlay,TitleLink link){
+        pendingTitleLink=link;
         if(contentBlocked(item)){toast("18+ content is disabled in Settings.");return;}
         saveBrowseState();setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);releasePlayer();generation++;
         watchRecommendations.clear();recommendationsTitle="";recommendationTicket=null;recommendationsLoading=false;recommendationsFailed=false;
         if(subject==null||!subject.optString("subjectId").equals(item.optString("subjectId"))){season=0;episode=0;resumeSelectionPending=true;watchSeason=-1;}
         ((ThreadPoolExecutor)network).getQueue().clear();subject=item;currentAudio=item;detailResolved=false;appShell("Watch");
         JSONObject cached=api.cachedDetail(item.optString("subjectId"));
-        if(autoPlay&&item.optInt("subjectType")==1){subject=cached!=null?cached:item;playSelection(subject,0,0,false);playbackNeedsDetail=cached==null;return;}
+        if(link==null&&autoPlay&&item.optInt("subjectType")==1){subject=cached!=null?cached:item;playSelection(subject,0,0,false);playbackNeedsDetail=cached==null;return;}
         if(cached!=null){resolvedDetail(cached,autoPlay);return;}
         JSONObject display=api.cachedDisplayDetail(item.optString("subjectId"));
         if(display!=null){subject=display;detailResolved=true;readSeasons();restoreSavedEpisodeOnce(false);if(autoPlay)renderWatchLoading();else renderWatchPreviewState(2);status.setText("");}else{renderWatchLoading();status.setText("");}
         ((ThreadPoolExecutor)detailWork).getQueue().clear();
-        workOn(detailWork,()->api.detail(item),detail->resolvedDetail(detail,autoPlay),error->{if(display==null){renderWatchPreview(true);problem(error);}else if(!autoPlay)renderWatchPreviewState(2);});
+        workOn(detailWork,()->api.detail(item),detail->resolvedDetail(detail,autoPlay),error->{if(display==null||pendingTitleLink!=null){if(autoPlay)dropFailedFeature();renderWatchPreview(true);problem(error);}else if(!autoPlay)renderWatchPreviewState(2);});
     }
 
     private void resolvedDetail(JSONObject detail,boolean autoPlay){
@@ -361,7 +433,14 @@ public class PhoneActivity extends Activity {
         // Refresh metadata without moving someone already reading the same title.
         ScrollView previous=detailResolved&&subject!=null&&subject.optString("subjectId").equals(detail.optString("subjectId"))&&content.getChildCount()==1&&content.getChildAt(0) instanceof ScrollView?(ScrollView)content.getChildAt(0):null;
         final int previousY=previous==null?0:previous.getScrollY();
-        subject=detail;detailResolved=true;readSeasons();restoreSavedEpisodeOnce(true);if(!autoPlay)renderWatchPreviewState(2);status.setText("");
+        subject=detail;detailResolved=true;readSeasons();
+        if(pendingTitleLink!=null){
+            TitleLink link=pendingTitleLink;pendingTitleLink=null;resumeSelectionPending=false;
+            int[] target=link.subjectId.equals(detail.optString("subjectId"))?link.selection(seasons,detail.optInt("subjectType")==2):null;
+            if(target==null){renderWatchPreviewState(2);status.setText("The linked season or episode is not available.");toast("The linked season or episode is not available.");return;}
+            season=target[0];episode=target[1];watchSeason=season;
+        }else restoreSavedEpisodeOnce(true);
+        if(!autoPlay)renderWatchPreviewState(2);status.setText("");
         if(autoPlay){playSelection(subject,season,episode,false);return;}
         if(previous!=null&&content.getChildCount()==1&&content.getChildAt(0) instanceof ScrollView){
             final ScrollView refreshed=(ScrollView)content.getChildAt(0);final LinearLayout owner=content;final int request=generation;final String identity=detail.optString("subjectId");
@@ -431,7 +510,7 @@ public class PhoneActivity extends Activity {
             LinearLayout availability=column();availability.setGravity(Gravity.CENTER);TextView message=text("Coming soon",20);message.setGravity(Gravity.CENTER);message.setContentDescription("Coming soon");availability.addView(message,new LinearLayout.LayoutParams(-1,dp(48)));
             Button recheck=button("Check availability","Check availability",()->playSelection(currentAudio!=null?currentAudio:subject,season,episode,false));availability.addView(recheck,new LinearLayout.LayoutParams(-2,dp(48)));preview.addView(availability,new FrameLayout.LayoutParams(-1,-2,Gravity.CENTER));
         }else if(state!=0){
-            Button retry=button(state==1?"Retry":"Play",state==1?"Retry video loading":"Play selected video",()->{if(detailResolved||subject.optInt("subjectType")==1)playSelection(currentAudio!=null?currentAudio:subject,season,episode,false);else openDetail(subject,true);});
+            Button retry=button(state==1?"Retry":"Play",state==1?"Retry video loading":"Play selected video",()->{if(pendingTitleLink!=null)openDetail(subject,true,pendingTitleLink);else if(detailResolved||subject.optInt("subjectType")==1)playSelection(currentAudio!=null?currentAudio:subject,season,episode,false);else openDetail(subject,true);});
             preview.addView(retry,new FrameLayout.LayoutParams(dp(96),dp(48),Gravity.CENTER));
         }else{
             ProgressBar pending=new ProgressBar(this);pending.setContentDescription("Loading video");preview.addView(pending,new FrameLayout.LayoutParams(dp(32),dp(32),Gravity.CENTER));
@@ -451,6 +530,7 @@ public class PhoneActivity extends Activity {
         watchChip(tools,library.contains(subject)?"Added to list":"Add to list","Toggle saved title","My list",()->{try{library.toggle(subject);refreshWatchInfo();}catch(Exception e){problem(e);}});
         watchChip(tools,"Share","Share title","Share",this::shareTitle);
         if(!offline())watchChip(tools,"Download","Download selected video","Download",this::requestDownload);
+        if(!offline()&&subject.optInt("subjectType")==2)watchChip(tools,PushPreferences.isFollowed(this,subject.optString("subjectId"))?"Following":"Follow show","Episode notifications","My list",()->{PushPreferences.toggleFollow(this,subject.optString("subjectId"),subject.optString("title"));refreshWatchInfo();});
         watchChip(tools,"View downloads","View downloads","Downloads",()->browse("Downloads"));toolScroll.addView(tools);body.addView(toolScroll);
         TextView resources=text("Resources",18);resources.setTypeface(null,Typeface.BOLD);resources.setPadding(0,dp(12),0,dp(8));body.addView(resources);
         HorizontalScrollView resourceScroll=new HorizontalScrollView(this);resourceScroll.setHorizontalScrollBarEnabled(false);LinearLayout choices=row();
@@ -506,14 +586,14 @@ public class PhoneActivity extends Activity {
     }
     private int watchSeason=-1;
     private void refreshWatchInfo(){if(watchInfo!=null&&watchInfo.getParent()!=null){final ScrollView shown=watchInfo;final String id=subject==null?"":subject.optString("subjectId");int y=shown.getScrollY();shown.removeAllViews();shown.addView(watchBody());shown.post(()->{if(shown==watchInfo&&shown.isAttachedToWindow()&&subject!=null&&id.equals(subject.optString("subjectId"))&&!stopped&&!isDestroyed())shown.scrollTo(0,y);});}else if(subject!=null)renderWatchPreviewState(watchPreviewState);}
-    private void shareTitle(){if(subject==null)return;Intent send=new Intent(Intent.ACTION_SEND);send.setType("text/plain");send.putExtra(Intent.EXTRA_TEXT,subject.optString("title")+"\nhttps://emransm877.github.io/moviebox-projects/");startActivity(Intent.createChooser(send,"Share title"));}
+    private void shareTitle(){if(subject==null)return;Intent send=new Intent(Intent.ACTION_SEND);send.setType("text/plain");send.putExtra(Intent.EXTRA_TEXT,subject.optString("title")+"\n"+TitleLink.shareUrl(subject.optString("subjectId"),season,episode));startActivity(Intent.createChooser(send,"Share title"));}
 
     private void openDownloaded(Uri uri,String title){try{releasePlayer();generation++;subject=new JSONObject().put("subjectId","offline:"+uri.toString()).put("subjectType",1).put("title",title).put("description","Downloaded video on this device");currentAudio=subject;season=0;episode=0;seasons.clear();streams=new ArrayList<>();streams.add(new JSONObject().put("resourceLink",uri.toString()).put("resolution",0));streamIndex=0;captions=new ArrayList<>();startStream(library.position(subject,0,0),true,null);}catch(Exception error){problem(error);}}
     private boolean offline(){return subject!=null&&subject.optString("subjectId").startsWith("offline:");}
     private void requestDownload(){if(offline()||subject==null)return;requestDownload(subject,season,episode,720,false);}
     private void requestDownload(JSONObject chosen,int se,int ep,int preferred,boolean fresh){
         if(downloadLookupGeneration==generation){toast("Still finding download choices. Please wait a moment.");return;}downloadLookupGeneration=generation;if(status!=null)status.setText("Finding download qualities...");
-        work(()->fresh?api.freshPlayback(chosen,se,ep,preferred):api.playback(chosen,se,ep),sources->{downloadLookupGeneration=-1;List<JSONObject> eligible=new ArrayList<>();List<String> labels=new ArrayList<>();for(JSONObject source:sources)if(!PhoneDownloads.format(source).isEmpty()){eligible.add(source);labels.add(source.optInt("resolution")+"p");}if(status!=null)status.setText("");if(labels.isEmpty()){toast("No supported single-file download is available for this video. You can still stream it.");return;}choiceSheet("Download quality",labels,-1,which->PhoneDownloads.enqueue(this,chosen,eligible.get(which),se,ep,()->{if(route.equals("Downloads")&&subject==null)browse("Downloads");}));},error->{downloadLookupGeneration=-1;if(status!=null)status.setText("");toast("Download choices could not load. Check your connection and try again.");});
+        work(()->fresh?api.freshPlayback(chosen,se,ep,preferred):api.playback(chosen,se,ep),sources->{downloadLookupGeneration=-1;List<JSONObject> eligible=new ArrayList<>();List<String> labels=new ArrayList<>();for(JSONObject source:sources)if(!PhoneDownloads.format(source).isEmpty()){eligible.add(source);labels.add(QualityRecovery.label(source.optInt("resolution")));}if(status!=null)status.setText("");if(labels.isEmpty()){toast("No supported single-file download is available for this video. You can still stream it.");return;}choiceSheet("Download quality",labels,-1,which->PhoneDownloads.enqueue(this,chosen,eligible.get(which),se,ep,()->{if(route.equals("Downloads")&&subject==null)browse("Downloads");}));},error->{downloadLookupGeneration=-1;if(status!=null)status.setText("");toast("Download choices could not load. Check your connection and try again.");});
     }
 
     private void episodeMenu(boolean inPlayer){if(seasons.isEmpty())return;if(inPlayer){showEpisodeDrawer();return;}List<Integer> numbers=new ArrayList<>(seasons.keySet());List<String> names=new ArrayList<>();for(int number:numbers)names.add("Season "+number);choiceSheet("Seasons",names,numbers.indexOf(season),which->{resumeSelectionPending=false;season=numbers.get(which);episode=seasons.get(season)[0];renderDetail();});}
@@ -526,8 +606,8 @@ public class PhoneActivity extends Activity {
             streams=result;streamIndex=0;captions=new ArrayList<>();long resume=fresh?0:library.position(subject,season,episode);startStream(resume,true,null);loadCaptions();
             final ExoPlayer active=player;
             // Other qualities are optional enrichment, never a gate on initial playback.
-            work(()->{try{return api.playback(selection,requestedSeason,requestedEpisode);}catch(Exception ignored){return Collections.<JSONObject>emptyList();}},available->mergeAvailableQualities(available,active));
-        },error->{renderWatchPreview(true);boolean noSources=error instanceof Api.NoSourcesException;if(!noSources)problem(error);recoverFailedWatchMetadata(noSources);loadWatchRecommendations();});
+            refreshQualityMenu(selection,requestedSeason,requestedEpisode,active,0);
+        },error->{renderWatchPreview(true);boolean noSources=error instanceof Api.NoSourcesException;if(noSources)dropFailedFeature();if(!noSources)problem(error);recoverFailedWatchMetadata(noSources);loadWatchRecommendations();});
     }
     private void recoverFailedWatchMetadata(boolean noSources){
         if(subject==null||offline())return;final JSONObject displayed=subject;final String id=displayed.optString("subjectId");final Api service=api;
@@ -544,21 +624,62 @@ public class PhoneActivity extends Activity {
             },ignored->{});
         }
     }
+    private boolean sameQualityAudio(JSONObject audio){
+        return audio!=null && currentAudio!=null && (audio==currentAudio ||
+            (!audio.optString("subjectId").isEmpty() && audio.optString("subjectId").equals(currentAudio.optString("subjectId"))));
+    }
+    private Runnable pendingQualityRefresh;
+    private void cancelQualityRefresh(){
+        if(pendingQualityRefresh!=null)ui.removeCallbacks(pendingQualityRefresh);
+        pendingQualityRefresh=null;
+    }
+    private void refreshQualityMenu(JSONObject audio,int se,int ep,ExoPlayer expected,int attempt){
+        final Api service=api;
+        final int request=generation, recovery=recoveryRequest;
+        if(recoveringSource||expected==null||expected!=player||!sameQualityAudio(audio)||season!=se||episode!=ep||offline()||stopped)return;
+        work(()->service.playback(audio,se,ep),options->{
+            if(recovery!=recoveryRequest||player!=expected||service!=api||!sameQualityAudio(audio)||season!=se||episode!=ep)return;
+            mergeAvailableQualities(options,expected);
+            boolean retry=options instanceof Api.QualityOptions && ((Api.QualityOptions)options).canRefresh;
+            if(retry)scheduleQualityRefresh(audio,se,ep,expected,service,request,recovery,attempt);
+        },failure->{
+            if(QualityRecovery.transientFailure(failure))scheduleQualityRefresh(audio,se,ep,expected,service,request,recovery,attempt);
+        });
+    }
+    private void scheduleQualityRefresh(JSONObject audio,int se,int ep,ExoPlayer expected,Api service,int request,int recovery,int attempt){
+        if(recovery!=recoveryRequest||player!=expected||api!=service||!sameQualityAudio(audio)||season!=se||episode!=ep||generation!=request||stopped)return;
+        int best=0;
+        for(JSONObject row:streams)best=Math.max(best,row.optInt("resolution"));
+        long delay=QualityRecovery.delayMs(attempt,best,true);
+        if(delay==0)return;
+        cancelQualityRefresh();
+        pendingQualityRefresh=()->{
+            pendingQualityRefresh=null;
+            if(recovery==recoveryRequest&&request==generation&&api==service&&!isFinishing()&&!isDestroyed()&&!recoveringSource)
+                refreshQualityMenu(audio,se,ep,expected,attempt+1);
+        };
+        ui.postDelayed(pendingQualityRefresh,delay);
+    }
     private void mergeAvailableQualities(List<JSONObject> available,ExoPlayer expected){
         if(player!=expected||player==null||available.isEmpty()||streams.isEmpty()||streamIndex<0||streamIndex>=streams.size())return;
-        JSONObject active=streams.get(streamIndex);String id=active.optString("resourceId"),link=active.optString("resourceLink");List<JSONObject> merged=new ArrayList<>();int activeIndex=-1;
-        for(JSONObject candidate:available){boolean same=!id.isEmpty()?id.equals(candidate.optString("resourceId")):link.equals(candidate.optString("resourceLink"));if(same){activeIndex=merged.size();merged.add(active);}else merged.add(candidate);}
+        JSONObject active=streams.get(streamIndex);List<JSONObject> merged=new ArrayList<>();int activeIndex=-1;
+        // Some services use a single asset ID across different resolutions.
+        for(JSONObject candidate:available){
+            if(candidate.optInt("resolution")==active.optInt("resolution")){
+                if(activeIndex<0){activeIndex=merged.size();merged.add(active);}
+            }else merged.add(candidate);
+        }
         if(activeIndex<0){merged.add(0,active);activeIndex=0;}streams=merged;streamIndex=activeIndex;
     }
     private MediaItem mediaItem(JSONObject source,File subtitle,String language){MediaItem.Builder item=new MediaItem.Builder().setUri(source.optString("resourceLink"));if(subtitle!=null){String mime=subtitle.getName().endsWith(".vtt")?MimeTypes.TEXT_VTT:MimeTypes.APPLICATION_SUBRIP;item.setSubtitleConfigurations(Collections.singletonList(new MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(subtitle)).setMimeType(mime).setLanguage(language).setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build()));}return item.build();}
-    private void startStream(long position,boolean play,File subtitle){recoveryRequest++;recoveringSource=false;lastRecoveryAt=0;captionRequest++;ui.removeCallbacks(hideVolumeHud);if(volumeHud!=null)volumeHud.animate().cancel();volumeHud=null;if(gestureFeedback!=null)gestureFeedback.animate().cancel();gestureFeedback=null;if(playerVolume==null)playerVolume=new PlayerVolume(this);else playerVolume.detach();
+    private void startStream(long position,boolean play,File subtitle){cancelQualityRefresh();recoveryRequest++;recoveringSource=false;lastRecoveryAt=0;captionRequest++;ui.removeCallbacks(hideVolumeHud);if(volumeHud!=null)volumeHud.animate().cancel();volumeHud=null;if(gestureFeedback!=null)gestureFeedback.animate().cancel();gestureFeedback=null;if(playerVolume==null)playerVolume=new PlayerVolume(this);else playerVolume.detach();
         if(player!=null){saveProgress(false);if(mediaSession!=null){mediaSession.release();mediaSession=null;}player.release();player=null;}
         root.removeAllViews();watchLayout=null;watchInfo=null;portraitChrome=null;portraitClock=null;portraitPause=null;playerRoot=watchVideoFrame();playerRoot.setBackgroundColor(Color.BLACK);root.addView(playerRoot,new FrameLayout.LayoutParams(-1,-1));playerRoot.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol||b-t!=ob-ot)updatePlayerDensity();});
         video=new PlayerView(this);video.setUseController(false);installVideoGestures();video.setKeepScreenOn(true);video.setFocusable(false);playerRoot.addView(video,new FrameLayout.LayoutParams(-1,-1));View gestureSurface=new View(this){@Override public boolean onTouchEvent(android.view.MotionEvent event){return false;}};gestureSurface.setContentDescription("Show player controls");gestureSurface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);gestureSurface.setOnClickListener(v->showControls(false));gestureSurface.setFocusable(false);gestureSurface.setOnTouchListener((v,event)->videoTouch.onTouch(v,event));playerRoot.addView(gestureSurface,new FrameLayout.LayoutParams(-1,-1));
         DefaultHttpDataSource.Factory http=new DefaultHttpDataSource.Factory().setUserAgent(Api.UA).setConnectTimeoutMs(8000).setReadTimeoutMs(10000).setAllowCrossProtocolRedirects(false);
         player=new ExoPlayer.Builder(this).setMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(this,http))).setReleaseTimeoutMs(1000).setHandleAudioBecomingNoisy(true).setLoadControl(new DefaultLoadControl.Builder().setBufferDurationsMs(lowMemoryDevice?5000:8000,lowMemoryDevice?16000:30000,800,1500).setTargetBufferBytes(lowMemoryDevice?8*1024*1024:32*1024*1024).setPrioritizeTimeOverSizeThresholds(false).build()).build();video.setPlayer(player);mediaSession=new MediaSession.Builder(this,player).build();player.setAudioAttributes(new androidx.media3.common.AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),true);
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setPreferredAudioLanguage(preferredAudioLanguage()).setPreferredTextLanguage(library.settings().optString("subtitleLanguage","en")).setTrackTypeDisabled(C.TRACK_TYPE_TEXT,!library.settings().optBoolean("subtitles",true)).build());
-        float font=library.settings().optInt("subtitleSize",24);if(video.getSubtitleView()!=null)video.getSubtitleView().setFixedTextSize(android.util.TypedValue.COMPLEX_UNIT_SP,font);
+        styleSubtitles(video.getSubtitleView(),library.settings().optInt("subtitleSize",14));
         buffering=new ProgressBar(this);FrameLayout.LayoutParams spinner=new FrameLayout.LayoutParams(dp(48),dp(48),Gravity.CENTER);playerRoot.addView(buffering,spinner);buffering.setVisibility(View.GONE);
         controls=column();controls.setPadding(dp(12),dp(4),dp(12),dp(8));controls.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,new int[]{0xe6101114,0x80101114,0x00101114}));FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);playerRoot.addView(controls,lp);
         LinearLayout now=row();ImageButton back=new ImageButton(this);back.setImageDrawable(new NavIcon("Back",ink,dp(24)));back.setScaleType(ImageView.ScaleType.CENTER);back.setBackgroundColor(Color.TRANSPARENT);back.setPadding(dp(12),dp(12),dp(12),dp(12));back.setContentDescription("Back to browsing");accessibleFocus(back);back.setOnClickListener(v->leavePlayer());now.addView(back,new LinearLayout.LayoutParams(dp(48),dp(48)));TextView caption=text(subject.optString("title")+(season>0?" \u00B7 S"+season+" E"+episode:""),14);caption.setMaxLines(1);caption.setEllipsize(TextUtils.TruncateAt.END);caption.setTypeface(null,Typeface.BOLD);caption.setGravity(Gravity.CENTER_VERTICAL);caption.setIncludeFontPadding(false);caption.setShadowLayer(dp(2),0,dp(1),Color.BLACK);caption.setPadding(dp(4),0,dp(8),0);now.addView(caption,new LinearLayout.LayoutParams(0,dp(48),1));Button full=button("\u26F6","Rotate fullscreen",()->setRequestedOrientation(getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE?android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));full.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP,22);full.setBackgroundColor(Color.TRANSPARENT);full.setGravity(Gravity.CENTER);full.setIncludeFontPadding(false);now.addView(full,new LinearLayout.LayoutParams(dp(48),dp(48)));playerTopbar=now;playerTopbar.setPadding(dp(8),dp(2),dp(8),dp(2));playerTopbar.setBackgroundColor(Color.TRANSPARENT);playerRoot.addView(playerTopbar,new FrameLayout.LayoutParams(-1,dp(52),Gravity.TOP));
@@ -578,24 +699,64 @@ public class PhoneActivity extends Activity {
             @Override public void onPlaybackStateChanged(int state){if(player!=activePlayer||activeGeneration!=generation)return;android.util.Log.d("MovieBoxPlayback","state="+state+" requested="+activePlayer.getPlayWhenReady()+" suppression="+activePlayer.getPlaybackSuppressionReason());ui.removeCallbacks(showBuffer);buffering.setVisibility(View.GONE);if(state==Player.STATE_BUFFERING)ui.postDelayed(showBuffer,700);if(state==Player.STATE_ENDED){saveProgress(true);int[] next=nextEpisode();if(next!=null){playSelection(currentAudio,next[0],next[1],true);}else showControls(true);}}
             @Override public void onPlayWhenReadyChanged(boolean ready,int reason){if(player!=activePlayer||activeGeneration!=generation)return;pauseButton.setText(ready?"\u2161":"\u25B6");updatePortraitPause();}
             @Override public void onIsPlayingChanged(boolean playing){if(player!=activePlayer||activeGeneration!=generation)return;pauseButton.setText(player.getPlayWhenReady()?"\u2161":"\u25B6");if(playing)showControls(false);}
-            @Override public void onPlayerError(PlaybackException error){if(player!=activePlayer||activeGeneration!=generation)return;ui.removeCallbacks(showBuffer);buffering.setVisibility(View.GONE);showControls(true);toast(playbackFailureMessage(error));}});
+            @Override public void onPlayerError(PlaybackException error){if(player!=activePlayer||activeGeneration!=generation)return;ui.removeCallbacks(showBuffer);buffering.setVisibility(View.GONE);showControls(true);dropFailedFeature();toast(playbackFailureMessage(error));}});
         File initialSubtitle=subtitle!=null?subtitle:library.settings().optBoolean("subtitles",true)?cachedSubtitle():null;subtitleCache.protect(initialSubtitle);player.setMediaItem(mediaItem(streams.get(streamIndex),initialSubtitle,library.settings().optString("subtitleLanguage","en")),Math.max(0,position));player.prepare();player.setPlayWhenReady(play);nextHintShown=false;showControls(true);layoutWatchPage();updatePlayerDensity();immersive();ui.removeCallbacks(tick);ui.post(tick);
     }
     private View.OnTouchListener videoTouch;
+    static void styleSubtitles(androidx.media3.ui.SubtitleView subtitles,int size){
+        if(subtitles==null)return;
+        // Older saved choices are scaled Android units. Preserve them exactly.
+        subtitles.setFixedTextSize(size==14?android.util.TypedValue.COMPLEX_UNIT_PX:android.util.TypedValue.COMPLEX_UNIT_SP,size);
+        subtitles.setApplyEmbeddedStyles(false);
+        subtitles.setApplyEmbeddedFontSizes(false);
+        subtitles.setStyle(new androidx.media3.ui.CaptionStyleCompat(Color.WHITE,Color.TRANSPARENT,
+                Color.TRANSPARENT,androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_NONE,Color.TRANSPARENT,null));
+    }
     private void installVideoGestures(){
         video.setResizeMode(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT);videoZoom=1;videoPanX=0;videoPanY=0;videoContent=video.findViewById(androidx.media3.ui.R.id.exo_content_frame);video.setClipChildren(true);playerRoot.setClipChildren(true);setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);if(Float.isNaN(restoreBrightness))restoreBrightness=getWindow().getAttributes().screenBrightness;
         final android.media.AudioManager audio=(android.media.AudioManager)getSystemService(Context.AUDIO_SERVICE);final float[] down={0,0,0};final float[] startVolume={0};final boolean[] suppressTap={false},systemEdge={false},touchActive={false};final int[] streamOrientation={0};final int[] axis={0};final long[] downPosition={0};
-        final ScaleGestureDetector pinch=new ScaleGestureDetector(this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){public boolean onScaleBegin(ScaleGestureDetector detector){suppressTap[0]=true;axis[0]=3;cancelHold(false);cancelSwipeSeek(false);return true;}public boolean onScale(ScaleGestureDetector detector){videoZoom=Math.max(1,Math.min(3,videoZoom*detector.getScaleFactor()));applyVideoTransform();gestureNotice("Zoom",Math.round(videoZoom*100)+"%");return true;}});
+        final ScaleGestureDetector pinch=new ScaleGestureDetector(this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){
+            float initialSpan;
+            public boolean onScaleBegin(ScaleGestureDetector detector){
+                initialSpan=detector.getCurrentSpan();suppressTap[0]=true;axis[0]=3;
+                cancelHold(false);cancelSwipeSeek(false);return true;
+            }
+            public boolean onScale(ScaleGestureDetector detector){
+                if(getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE){
+                    float delta=detector.getCurrentSpan()-initialSpan;
+                    if(Math.abs(delta)<dp(10))return true;
+                    boolean fill=delta>0;
+                    int mode=fill?androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM:androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT;
+                    if(video.getResizeMode()!=mode||videoZoom!=1){
+                        resetVideoZoom();video.setResizeMode(mode);
+                        gestureNotice(fill?"Fill screen":"Fit screen","");
+                    }
+                    initialSpan=detector.getCurrentSpan();
+                }else{
+                    videoZoom=Math.max(1,Math.min(3,videoZoom*detector.getScaleFactor()));
+                    applyVideoTransform();gestureNotice("Zoom",Math.round(videoZoom*100)+"%");
+                }
+                return true;
+            }
+        });
+        pinch.setQuickScaleEnabled(false);
+        pinch.setStylusScaleEnabled(false);
         final GestureDetector taps=new GestureDetector(this,new GestureDetector.SimpleOnGestureListener(){
             public boolean onDown(android.view.MotionEvent e){down[0]=e.getX();down[1]=e.getY();down[2]=currentBrightness();startVolume[0]=playerVolume==null?0:playerVolume.level();suppressTap[0]=false;axis[0]=0;downPosition[0]=player==null?0:player.getCurrentPosition();return true;}
             public boolean onSingleTapConfirmed(android.view.MotionEvent e){if(suppressTap[0]||player==null)return true;if(visibleControls){ui.removeCallbacks(hideControls);controls.setVisibility(View.GONE);if(playerTopbar!=null)playerTopbar.setVisibility(View.GONE);visibleControls=false;}else showControls(false);return true;}
             public boolean onDoubleTap(android.view.MotionEvent e){if(!suppressTap[0]&&player!=null&&videoZoom<=1)queueSeek(e.getX()<video.getWidth()/2f?-10000:10000);return true;}
             public void onLongPress(android.view.MotionEvent e){if(player==null||suppressTap[0]||videoZoom>1)return;float fraction=down[0]/Math.max(1,video.getWidth());if(fraction<.33f||fraction>.67f){suppressTap[0]=true;beginHold(fraction<.33f?-1:1);}}
-            public boolean onScroll(android.view.MotionEvent first,android.view.MotionEvent current,float distanceX,float distanceY){if(player==null||holdPreview)return true;if(pinch.isInProgress()){suppressTap[0]=true;return true;}if(videoZoom>1){suppressTap[0]=true;videoPanX-=distanceX;videoPanY-=distanceY;applyVideoTransform();return true;}if(axis[0]==3)return true;float dx=current.getX()-down[0],dy=current.getY()-down[1];if(axis[0]==0){if(Math.abs(dx)>=dp(10)&&Math.abs(dx)>Math.abs(dy)*1.3f)axis[0]=1;else if(Math.abs(dy)>=dp(10)&&Math.abs(dy)>Math.abs(dx)*1.3f)axis[0]=2;else return true;}suppressTap[0]=true;if(axis[0]==1){if(!swipeSeeking){if(player.getDuration()<=0||!player.isCurrentMediaItemSeekable())return true;swipeSeeking=true;swipeWasPlaying=player.getPlayWhenReady();swipeOrigin=downPosition[0];player.pause();ui.removeCallbacks(doSeek);pendingSeek=-1;showControls(false);ui.removeCallbacks(hideControls);}long duration=player.getDuration();if(duration<=0){cancelSwipeSeek(false);return true;}long span=Math.min(120000,Math.max(30000,duration/5));swipeTarget=Policies.seekPosition(swipeOrigin+Math.round(dx/Math.max(1,video.getWidth())*span),player.getDuration());seek.setProgress((int)(swipeTarget*10000/player.getDuration()));clock.setText(time(swipeTarget)+" / "+time(player.getDuration()));long delta=swipeTarget-swipeOrigin;gestureNotice(delta<0?"Back "+time(-delta):"Forward "+time(delta),time(swipeTarget));return true;}float change=-dy/Math.max(dp(120),video.getHeight()*.65f);if(down[0]>=video.getWidth()/2f){setPlayerVolume(startVolume[0]+change*2);}else{float brightness=Math.max(.05f,Math.min(1,down[2]+change));WindowManager.LayoutParams attrs=getWindow().getAttributes();attrs.screenBrightness=brightness;getWindow().setAttributes(attrs);gestureNotice("Brightness",Math.round(brightness*100)+"%");}return true;}
+            public boolean onScroll(android.view.MotionEvent first,android.view.MotionEvent current,float distanceX,float distanceY){if(player==null||holdPreview)return true;if(axis[0]==3||pinch.isInProgress()){suppressTap[0]=true;return true;}float dx=current.getX()-down[0],dy=current.getY()-down[1];if(axis[0]==0){if(Math.abs(dx)>=dp(10)&&Math.abs(dx)>Math.abs(dy)*1.3f)axis[0]=1;else if(Math.abs(dy)>=dp(10)&&Math.abs(dy)>Math.abs(dx)*1.3f)axis[0]=2;else return true;}suppressTap[0]=true;if(axis[0]==1){if(videoZoom>1){videoPanX-=distanceX;videoPanY-=distanceY;applyVideoTransform();return true;}if(!swipeSeeking){if(player.getDuration()<=0||!player.isCurrentMediaItemSeekable())return true;swipeSeeking=true;swipeWasPlaying=player.getPlayWhenReady();swipeOrigin=downPosition[0];player.pause();ui.removeCallbacks(doSeek);pendingSeek=-1;showControls(false);ui.removeCallbacks(hideControls);}long duration=player.getDuration();if(duration<=0){cancelSwipeSeek(false);return true;}long span=Math.min(120000,Math.max(30000,duration/5));swipeTarget=Policies.seekPosition(swipeOrigin+Math.round(dx/Math.max(1,video.getWidth())*span),player.getDuration());seek.setProgress((int)(swipeTarget*10000/player.getDuration()));clock.setText(time(swipeTarget)+" / "+time(player.getDuration()));long delta=swipeTarget-swipeOrigin;gestureNotice(delta<0?"Back "+time(-delta):"Forward "+time(delta),time(swipeTarget));return true;}float change=-dy/Math.max(dp(120),video.getHeight()*.65f);if(down[0]>=video.getWidth()/2f){setPlayerVolume(startVolume[0]+change*2);}else{float brightness=Math.max(.05f,Math.min(1,down[2]+change));WindowManager.LayoutParams attrs=getWindow().getAttributes();attrs.screenBrightness=brightness;getWindow().setAttributes(attrs);gestureNotice("Brightness",Math.round(brightness*100)+"%");}return true;}
         });
         videoTouch=(view,event)->{int action=event.getActionMasked();if(action==android.view.MotionEvent.ACTION_DOWN){touchActive[0]=true;systemEdge[0]=systemGestureStart(view,event,playerSystemGestureInsets());streamOrientation[0]=getResources().getConfiguration().orientation;}else if(!touchActive[0])return false;
             boolean rotated=streamOrientation[0]!=getResources().getConfiguration().orientation;if(systemEdge[0]||rotated){systemEdge[0]=true;suppressTap[0]=true;android.view.MotionEvent cancelled=android.view.MotionEvent.obtain(event);cancelled.setAction(android.view.MotionEvent.ACTION_CANCEL);pinch.onTouchEvent(cancelled);taps.onTouchEvent(cancelled);cancelled.recycle();cancelHold(false);cancelSwipeSeek(false);if(action==android.view.MotionEvent.ACTION_UP||action==android.view.MotionEvent.ACTION_CANCEL)touchActive[0]=false;return false;}
-            if(action==android.view.MotionEvent.ACTION_UP||action==android.view.MotionEvent.ACTION_CANCEL)touchActive[0]=false;if(event.getPointerCount()>1){suppressTap[0]=true;axis[0]=3;cancelSwipeSeek(false);}pinch.onTouchEvent(event);taps.onTouchEvent(event);if(event.getActionMasked()==android.view.MotionEvent.ACTION_UP){if(holdPreview){suppressTap[0]=true;cancelHold(true);}if(swipeSeeking){suppressTap[0]=true;cancelSwipeSeek(true);}/* Touch taps are committed by onSingleTapConfirmed; accessibility Click is separate. */}else if(event.getActionMasked()==android.view.MotionEvent.ACTION_CANCEL){suppressTap[0]=true;cancelHold(false);cancelSwipeSeek(false);}return true;};video.setOnTouchListener(videoTouch);
+            if(action==android.view.MotionEvent.ACTION_UP||action==android.view.MotionEvent.ACTION_CANCEL)touchActive[0]=false;if(event.getPointerCount()>1&&axis[0]!=3){
+                suppressTap[0]=true;axis[0]=3;cancelHold(false);cancelSwipeSeek(false);
+                MotionEvent cancel=MotionEvent.obtain(event);cancel.setAction(MotionEvent.ACTION_CANCEL);taps.onTouchEvent(cancel);cancel.recycle();
+            }
+            pinch.onTouchEvent(event);
+            if(axis[0]==3&&action!=MotionEvent.ACTION_DOWN)return true;
+            taps.onTouchEvent(event);if(event.getActionMasked()==android.view.MotionEvent.ACTION_UP){if(holdPreview){suppressTap[0]=true;cancelHold(true);}if(swipeSeeking){suppressTap[0]=true;cancelSwipeSeek(true);}/* Touch taps are committed by onSingleTapConfirmed; accessibility Click is separate. */}else if(event.getActionMasked()==android.view.MotionEvent.ACTION_CANCEL){suppressTap[0]=true;cancelHold(false);cancelSwipeSeek(false);}return true;};video.setOnTouchListener(videoTouch);
     }
     private int[] playerSystemGestureInsets(){
         int[] fallback={dp(24),dp(24),dp(24),dp(24)};WindowInsets insets=root.getRootWindowInsets();if(insets==null)return fallback;
@@ -669,7 +830,7 @@ public class PhoneActivity extends Activity {
         // or enlarged system fonts ellipsize visually, with the full time spoken.
         int maxWidth=Math.max(dp(48),available-controls.getPaddingLeft()-controls.getPaddingRight()-dp(96+72));portraitClock.setMaxWidth(maxWidth);
     }
-    @Override public void onConfigurationChanged(android.content.res.Configuration config){cancelHold(false);cancelSwipeSeek(false);super.onConfigurationChanged(config);if(player==null&&subject!=null)renderWatchPreviewState(watchPreviewState);else layoutWatchPage();immersive();updatePlayerDensity();if(root!=null)root.requestApplyInsets();}
+    @Override public void onConfigurationChanged(android.content.res.Configuration config){cancelHold(false);cancelSwipeSeek(false);if(video!=null&&videoZoom!=1)resetVideoZoom();super.onConfigurationChanged(config);if(player==null&&subject!=null)renderWatchPreviewState(watchPreviewState);else layoutWatchPage();immersive();updatePlayerDensity();if(root!=null)root.requestApplyInsets();}
     private void playerSetting(LinearLayout row,String label,Runnable action){Button item=button(label,label,action);item.setTextSize(12);item.setBackgroundColor(Color.TRANSPARENT);item.setTextColor(ink);item.setPadding(dp(4),0,dp(4),0);item.setGravity(Gravity.CENTER);item.setIncludeFontPadding(false);item.setSingleLine(true);item.setEllipsize(TextUtils.TruncateAt.END);row.addView(item,new LinearLayout.LayoutParams(0,dp(48),1));}
     private int controlsTimeout(){android.view.accessibility.AccessibilityManager manager=(android.view.accessibility.AccessibilityManager)getSystemService(ACCESSIBILITY_SERVICE);return Build.VERSION.SDK_INT>=29&&manager!=null?Math.max(4000,manager.getRecommendedTimeoutMillis(4000,android.view.accessibility.AccessibilityManager.FLAG_CONTENT_CONTROLS|android.view.accessibility.AccessibilityManager.FLAG_CONTENT_TEXT|android.view.accessibility.AccessibilityManager.FLAG_CONTENT_ICONS)):4000;}
     private void scheduleControlsHide(){ui.removeCallbacks(hideControls);ui.postDelayed(hideControls,controlsTimeout());}
@@ -683,7 +844,7 @@ public class PhoneActivity extends Activity {
     private void togglePlayback(){if(player==null)return;if(player.getPlaybackState()==Player.STATE_ENDED){player.seekTo(0);player.play();}else if(player.getPlayWhenReady())player.pause();else player.play();showControls(false);}
     private void showControls(boolean focus){if(player==null)return;controls.setVisibility(View.VISIBLE);if(playerTopbar!=null)playerTopbar.setVisibility(View.VISIBLE);visibleControls=true;ui.removeCallbacks(hideControls);scheduleControlsHide();if(focus&&keyboardNavigation)pauseButton.requestFocus();}
     private void saveProgress(boolean complete){if(player==null||subject==null)return;try{library.progress(subject,season,episode,player.getCurrentPosition(),player.getDuration(),complete);}catch(Exception ignored){}}
-    private void releasePlayer(){for(Dialog sheet:new ArrayList<>(openSheets.keySet())){sheet.setOnDismissListener(null);sheet.dismiss();}openSheets.clear();keyboardNavigation=false;recoveryRequest++;recoveringSource=false;lastRecoveryAt=0;playbackNeedsDetail=false;captionRequest++;cancelHold(false);cancelSwipeSeek(false);ui.removeCallbacks(hideVolumeHud);if(volumeHud!=null)volumeHud.animate().cancel();volumeHud=null;if(playerVolume!=null){playerVolume.close();playerVolume=null;}restoreWindowBrightness();if(gestureFeedback!=null)gestureFeedback.animate().cancel();videoContent=null;playerTopbar=null;gestureFeedback=null;if(episodeDialog!=null){episodeDialog.setOnDismissListener(null);episodeDialog.dismiss();episodeDialog=null;}episodeDrawer=null;ui.removeCallbacks(tick);ui.removeCallbacks(hideControls);ui.removeCallbacks(showBuffer);ui.removeCallbacks(doSeek);pendingSeek=-1;if(player!=null){saveProgress(player.getPlaybackState()==Player.STATE_ENDED);if(video!=null)video.setPlayer(null);if(mediaSession!=null){mediaSession.release();mediaSession=null;}player.release();player=null;}if(subtitleCache!=null)subtitleCache.protect(null);drawerOpen=false;visibleControls=false;}
+    private void releasePlayer(){cancelQualityRefresh();for(Dialog sheet:new ArrayList<>(openSheets.keySet())){sheet.setOnDismissListener(null);sheet.dismiss();}openSheets.clear();keyboardNavigation=false;recoveryRequest++;recoveringSource=false;lastRecoveryAt=0;playbackNeedsDetail=false;captionRequest++;cancelHold(false);cancelSwipeSeek(false);ui.removeCallbacks(hideVolumeHud);if(volumeHud!=null)volumeHud.animate().cancel();volumeHud=null;if(playerVolume!=null){playerVolume.close();playerVolume=null;}restoreWindowBrightness();if(gestureFeedback!=null)gestureFeedback.animate().cancel();videoContent=null;playerTopbar=null;gestureFeedback=null;if(episodeDialog!=null){episodeDialog.setOnDismissListener(null);episodeDialog.dismiss();episodeDialog=null;}episodeDrawer=null;ui.removeCallbacks(tick);ui.removeCallbacks(hideControls);ui.removeCallbacks(showBuffer);ui.removeCallbacks(doSeek);pendingSeek=-1;if(player!=null){saveProgress(player.getPlaybackState()==Player.STATE_ENDED);if(video!=null)video.setPlayer(null);if(mediaSession!=null){mediaSession.release();mediaSession=null;}player.release();player=null;}if(subtitleCache!=null)subtitleCache.protect(null);drawerOpen=false;visibleControls=false;}
     private void leavePlayer(){boolean local=offline();setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);releasePlayer();immersive();generation++;subject=null;browse(local?"Downloads":route);}
     private int[] nextEpisode(){if(subject==null||subject.optInt("subjectType")!=2)return null;for(Map.Entry<Integer,int[]> entry:seasons.entrySet())for(int number:entry.getValue())if(entry.getKey()>season||(entry.getKey()==season&&number>episode))return new int[]{entry.getKey(),number};return null;}
     interface SheetChoice {void choose(int index);}
@@ -697,7 +858,7 @@ public class PhoneActivity extends Activity {
         View handle=new View(this);handle.setBackground(rounded(0xff596064));LinearLayout.LayoutParams handleLp=new LinearLayout.LayoutParams(dp(32),dp(4));handleLp.gravity=Gravity.CENTER_HORIZONTAL;handleLp.bottomMargin=dp(8);sheet.addView(handle,handleLp);LinearLayout header=row();TextView heading=text(title,18);heading.setTypeface(null,Typeface.BOLD);heading.setMaxLines(largeText()?2:1);heading.setEllipsize(TextUtils.TruncateAt.END);heading.setGravity(Gravity.CENTER_VERTICAL);heading.setIncludeFontPadding(false);header.addView(heading,new LinearLayout.LayoutParams(0,Math.max(dp(48),Math.round(18*getResources().getDisplayMetrics().scaledDensity*(largeText()?2.5f:1.3f))+dp(8)),1));Button close=button("\u00D7","Close "+title,dialog::dismiss);close.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP,24);close.setBackgroundColor(Color.TRANSPARENT);header.addView(close,new LinearLayout.LayoutParams(dp(48),dp(48)));sheet.addView(header);
         ScrollView scroll=new ScrollView(this);scroll.setVerticalScrollBarEnabled(false);scroll.addView(rows);int available=root.getHeight()>0?root.getHeight():getResources().getDisplayMetrics().heightPixels;int chrome=dp(20)+Math.max(dp(48),Math.round(18*getResources().getDisplayMetrics().scaledDensity*(largeText()?2.5f:1.3f))+dp(8))+bottom+(footer==null?0:dp(60));int maximum=Math.max(dp(48),Math.min(dp(420),(int)(available*.88f)-chrome));rows.measure(View.MeasureSpec.makeMeasureSpec(Math.min(root.getWidth(),dp(440))-dp(32),View.MeasureSpec.AT_MOST),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));sheet.addView(scroll,new LinearLayout.LayoutParams(-1,Math.min(maximum,rows.getMeasuredHeight())));if(footer!=null)sheet.addView(footer,new LinearLayout.LayoutParams(-1,-2));dialog.setContentView(sheet);Window window=dialog.getWindow();if(window!=null){window.setBackgroundDrawableResource(android.R.color.transparent);window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);WindowManager.LayoutParams attrs=window.getAttributes();attrs.dimAmount=.45f;attrs.gravity=Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL;attrs.width=getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE?Math.min(dp(440),getResources().getDisplayMetrics().widthPixels):WindowManager.LayoutParams.MATCH_PARENT;attrs.height=WindowManager.LayoutParams.WRAP_CONTENT;window.setAttributes(attrs);window.setNavigationBarColor(surface);if(Build.VERSION.SDK_INT>=30)window.setDecorFitsSystemWindows(false);}dialog.setCanceledOnTouchOutside(true);dialog.show();openSheets.put(dialog,()->{if(player!=null)showControls(false);ui.post(()->{if(origin!=null&&origin.isAttachedToWindow()&&openSheets.isEmpty()){if(restoreAccessible)origin.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS,null);else if(keyboardNavigation)origin.requestFocus();}});});dialog.setOnDismissListener(d->finishSheet(dialog));sheet.setTranslationY(dp(30));sheet.setAlpha(0);sheet.animate().translationY(0).alpha(1).setDuration(180).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();return dialog;
     }
-    private void qualityDialog(){final List<JSONObject> choices=new ArrayList<>(streams);final ExoPlayer expected=player;List<String> names=new ArrayList<>();for(JSONObject source:choices)names.add(source.optInt("resolution")+"p");choiceSheet("Video quality",names,streamIndex,which->{if(player==null||player!=expected||which<0||which>=choices.size())return;JSONObject selected=choices.get(which);int found=-1;for(int n=0;n<streams.size();n++){JSONObject candidate=streams.get(n);String id=selected.optString("resourceId"),link=selected.optString("resourceLink");if(selected.optInt("resolution")==candidate.optInt("resolution")&&(!id.isEmpty()?id.equals(candidate.optString("resourceId")):!link.isEmpty()&&link.equals(candidate.optString("resourceLink")))){found=n;break;}}if(found<0){toast("That quality changed. Please open quality again.");return;}long position=player.getCurrentPosition();boolean playing=player.getPlayWhenReady();streamIndex=found;generation++;startStream(position,playing,null);loadCaptions();});}
+    private void qualityDialog(){final List<JSONObject> choices=new ArrayList<>(streams);final ExoPlayer expected=player;List<String> names=new ArrayList<>();for(JSONObject source:choices)names.add(QualityRecovery.label(source.optInt("resolution")));choiceSheet("Video quality",names,streamIndex,which->{if(player==null||player!=expected||which<0||which>=choices.size())return;JSONObject selected=choices.get(which);int found=-1;for(int n=0;n<streams.size();n++){JSONObject candidate=streams.get(n);String id=selected.optString("resourceId"),link=selected.optString("resourceLink");if(selected.optInt("resolution")==candidate.optInt("resolution")&&(!id.isEmpty()?id.equals(candidate.optString("resourceId")):!link.isEmpty()&&link.equals(candidate.optString("resourceLink")))){found=n;break;}}if(found<0){toast("That quality changed. Please open quality again.");return;}long position=player.getCurrentPosition();boolean playing=player.getPlayWhenReady();streamIndex=found;generation++;startStream(position,playing,null);loadCaptions();});}
     private void audioDialog(){if(subject==null)return;final ExoPlayer expected=player;final int expectedGeneration=generation;final String expectedTitle=subject.optString("subjectId");List<Tracks.Group> groups=player==null?Collections.emptyList():player.getCurrentTracks().getGroups();List<String> names=new ArrayList<>();List<Format> formats=new ArrayList<>();List<Runnable> actions=new ArrayList<>();int selected=-1;for(Tracks.Group group:groups)if(group.getType()==C.TRACK_TYPE_AUDIO)for(int i=0;i<group.length;i++){if(!group.isTrackSupported(i))continue;final int index=i;Format format=group.getTrackFormat(i);if(group.isTrackSelected(i))selected=formats.size();formats.add(format);actions.add(()->{if(player!=null){player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setOverrideForType(new TrackSelectionOverride(group.getMediaTrackGroup(),index)).build());if(format.language!=null)try{library.settings().put("audioLanguage",format.language);library.save();}catch(Exception error){problem(error);}}});}
         names.addAll(AudioLabels.tracks(formats,Locale.getDefault()));Set<String> editionIds=new HashSet<>();editionIds.add(currentAudio!=null?currentAudio.optString("subjectId"):subject.optString("subjectId"));JSONArray dubs=subject.optJSONArray("dubs");if(dubs!=null)for(int i=0;i<dubs.length();i++){JSONObject dub=dubs.optJSONObject(i);if(dub==null||dub.optInt("type",-1)!=0||dub.optString("subjectId").isEmpty()||!editionIds.add(dub.optString("subjectId")))continue;names.add(AudioLabels.editionName(dub.optString("lanName"),dub.optString("lanCode"),i+1,Locale.getDefault()));actions.add(()->{try{JSONObject selection=new JSONObject(subject.toString()).put("subjectId",dub.getString("subjectId"));playSelection(selection,season,episode,true);}catch(Exception e){problem(e);}});}
         if(names.isEmpty()){LinearLayout rows=column();TextView note=text(player==null?"No additional audio options were returned for this title.":"No extra audio tracks for this video.",14);note.setTextColor(secondary);note.setPadding(dp(12),dp(12),dp(12),dp(18));rows.addView(note);showSheet("Audio",rows);return;}choiceSheet("Audio",names,selected,which->{if(player==expected&&generation==expectedGeneration&&subject!=null&&expectedTitle.equals(subject.optString("subjectId")))actions.get(which).run();});}
@@ -730,7 +891,7 @@ public class PhoneActivity extends Activity {
         if(offline()){boolean requested=expected.getPlayWhenReady();expected.prepare();expected.setPlayWhenReady(requested);return;}
         if(currentAudio==null||streams.isEmpty()||streamIndex<0||streamIndex>=streams.size())return;
         final JSONObject audio=currentAudio;final int se=season,ep=episode,quality=streams.get(streamIndex).optInt("resolution",1080),request=++recoveryRequest;
-        recoveringSource=true;lastRecoveryAt=now;showControls(true);toast("Refreshing video source\u2026");
+        cancelQualityRefresh();recoveringSource=true;lastRecoveryAt=now;showControls(true);toast("Refreshing video source\u2026");
         work(()->api.freshPlayback(audio,se,ep,quality),sources->{
             if(player!=expected||request!=recoveryRequest)return;recoveringSource=false;
             if(sources.isEmpty()){toast("No playable source is available. Choose another quality or go back.");showControls(true);return;}
@@ -779,7 +940,7 @@ public class PhoneActivity extends Activity {
         list.addView(settingRow("My list","Titles you want to watch",()->browse("My list")));list.addView(settingRow("Continue watching","Pick up where you left off",()->browse("History")));list.addView(settingRow("Downloads","Videos saved on this phone",()->browse("Downloads")));
         list.addView(settingRow("Back up library","Save My list and watch history to a file",()->libraryTransfer.export(false)));list.addView(settingRow("Restore library backup","Merge saved titles and watch progress",libraryTransfer::restore));
         list.addView(settingRow("App icon",AppLogos.name(this),()->AppLogos.show(this,bg,panel,ink,accent,secondary,()->browse("Settings"))));
-        TextView preferences=text("PLAYBACK",11);preferences.setLetterSpacing(.12f);preferences.setTextColor(secondary);preferences.setPadding(0,dp(26),0,dp(8));list.addView(preferences);list.addView(settingRow("Subtitle size",library.settings().optInt("subtitleSize",24)+" sp",()->choiceSheet("Subtitle size",Arrays.asList("18 sp","22 sp","24 sp","28 sp","32 sp"),Arrays.asList(18,22,24,28,32).indexOf(library.settings().optInt("subtitleSize",24)),which->{try{library.settings().put("subtitleSize",new int[]{18,22,24,28,32}[which]);library.save();browse("Settings");}catch(Exception e){problem(e);}})));
+        TextView preferences=text("PLAYBACK",11);preferences.setLetterSpacing(.12f);preferences.setTextColor(secondary);preferences.setPadding(0,dp(26),0,dp(8));list.addView(preferences);list.addView(settingRow("Subtitle size",library.settings().optInt("subtitleSize",14)==14?"14 px":library.settings().optInt("subtitleSize",14)+" sp",()->choiceSheet("Subtitle size",Arrays.asList("14 px","18 sp","22 sp","24 sp","28 sp","32 sp"),Arrays.asList(14,18,22,24,28,32).indexOf(library.settings().optInt("subtitleSize",14)),which->{try{library.settings().put("subtitleSize",new int[]{14,18,22,24,28,32}[which]);library.save();browse("Settings");}catch(Exception e){problem(e);}})));
 
         CheckBox subtitleDefault=new CheckBox(this);subtitleDefault.setText("Load subtitles automatically");subtitleDefault.setTextColor(ink);subtitleDefault.setMinHeight(dp(48));subtitleDefault.setChecked(library.settings().optBoolean("subtitles",true));subtitleDefault.setOnCheckedChangeListener((view,checked)->{try{library.settings().put("subtitles",checked);library.save();}catch(Exception e){problem(e);}});list.addView(subtitleDefault);
         list.addView(settingRow("Subtitle language",library.settings().optString("subtitleLanguage","en"),()->languagePreference("Subtitle language","subtitleLanguage","en")));
@@ -788,6 +949,8 @@ public class PhoneActivity extends Activity {
         CheckBox recent=new CheckBox(this);recent.setText("Save recent searches");recent.setTextColor(ink);recent.setMinHeight(dp(48));recent.setChecked(library.settings().optBoolean("saveRecentSearches",true));recent.setOnCheckedChangeListener((view,checked)->{try{library.settings().put("saveRecentSearches",checked);library.save();}catch(Exception error){problem(error);}});list.addView(recent);list.addView(settingRow("Clear recent searches","Keeps My list and watch progress",()->{clearRecentSearches();toast("Recent searches cleared.");}));
         CheckBox updates=new CheckBox(this);updates.setText("Optional update reminders");updates.setTextColor(ink);updates.setChecked(UpdateNotice.enabled(this));updates.setMinHeight(dp(48));updates.setOnCheckedChangeListener((view,checked)->UpdateNotice.enabled(this,checked));list.addView(updates);
         list.addView(updateCheckRow(null,null,null));
+        list.addView(settingRow("Notifications","App updates, followed shows and daily highlights",()->PushPreferences.show(this,bg,panel,ink,accent,secondary)));
+        list.addView(settingRow("About MovieBox","Version, privacy and open-source licenses",()->AboutLegal.show(this,bg,panel,ink,accent,secondary)));
         list.addView(settingRow("Help and support","Installation, playback and troubleshooting",()->startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://emransm877.github.io/moviebox-projects/android-app/")))));
         TextView about=text("MovieBox  "+BuildConfig.VERSION_NAME+" \u00B7 build "+BuildConfig.VERSION_CODE,12);about.setTextColor(secondary);about.setPadding(0,dp(28),0,dp(8));list.addView(about);TextView note=text("Independent local build. Titles, languages and qualities depend on the source service.",12);note.setTextColor(secondary);note.setLineSpacing(dp(2),1);list.addView(note);scroll.addView(list);content.addView(scroll,new LinearLayout.LayoutParams(-1,-1));
     }

@@ -19,19 +19,22 @@ import static org.emransm.moviebox.phone.PhoneMediaScenarios.*;
 @RunWith(AndroidJUnit4.class)
 public class SliderPlaybackScenarios {
  static class Local extends BlockFlowScenarios.FakeApi {
-  volatile int se=-1,ep=-1;volatile String id="";final String media;
+  volatile boolean checking;volatile int se=-1,ep=-1;volatile String id="";final String media;
   Local()throws Exception{media=Uri.fromFile(fixture()).toString();}
   @Override public JSONObject detail(JSONObject item)throws Exception{return new JSONObject(item.toString()).put("seasons",new JSONArray().put(new JSONObject().put("se",1).put("allEp","1,2,4")).put(new JSONObject().put("se",2).put("allEp","1,4,7")));}
-  @Override public List<JSONObject> initialPlayback(JSONObject item,int season,int episode,int quality)throws Exception{se=season;ep=episode;id=item.optString("subjectId");return Collections.singletonList(new JSONObject().put("resourceId","owned-slider-stream").put("resourceLink",media).put("resolution",1080));}
+  @Override public List<JSONObject> initialPlayback(JSONObject item,int season,int episode,int quality)throws Exception{se=season;ep=episode;id=item.optString("subjectId");return Collections.singletonList(new JSONObject().put("resourceId","owned-slider-stream").put("resourceLink",checking?"https://owned.invalid/slider.mp4":media).put("resolution",1080).put("duration",1800).put("size",50000000));}
   @Override public List<JSONObject> playback(JSONObject item,int season,int episode)throws Exception{return initialPlayback(item,season,episode,1080);}
   @Override public List<JSONObject> captions(JSONObject item,JSONObject stream){return Collections.emptyList();}
  }
+ static void awaitFeatured(ActivityScenario<PhoneActivity> scenario,String label)throws Exception{
+  waitFor(()->{boolean[] ready={false};main(scenario,a->{View view=description((View)field(a,"root"),label);ready[0]=view!=null&&view.isShown()&&view.getWidth()>0;});return ready[0];},6000);
+ }
  @Test public void sliderCardAndArtworkPlayOwnTitleInsteadOfStoppingAtDetails()throws Exception{
   Local service=new Local();try(ActivityScenario<PhoneActivity> scenario=ActivityScenario.launch(PhoneActivity.class)){
-   BlockFlowScenarios.isolate(scenario,service);JSONObject title=BlockFlowScenarios.title("qa-slider-movie",1);
-   main(scenario,a->{put(a,"route","Discover");call(a,"appShell",new Class[]{String.class},"Discover");call(a,"showTitles",new Class[]{List.class,boolean.class},Collections.singletonList(title),false);});Thread.sleep(200);
+   BlockFlowScenarios.isolate(scenario,service);HomeCarouselScenarios.resetFeatures(scenario);service.checking=true;JSONObject title=BlockFlowScenarios.title("qa-slider-movie",1).put("countryName","US").put("isPopular",true).put("releaseDate",new java.text.SimpleDateFormat("yyyy-MM-dd",Locale.US).format(new Date(System.currentTimeMillis()-86400000L))).put("cover","https://original-demo.invalid/poster-1.png");
+   main(scenario,a->{put(a,"route","Discover");call(a,"appShell",new Class[]{String.class},"Discover");call(a,"showTitles",new Class[]{List.class,boolean.class},Collections.singletonList(title),false);});awaitFeatured(scenario,"Play featured title, "+title.optString("title"));service.checking=false;
    main(scenario,a->{View card=description((View)field(a,"root"),"Play featured title, "+title.optString("title"));assertNotNull(card);assertTrue(card.performClick());});waitFor(()->playing(scenario),10000);assertEquals("qa-slider-movie",service.id);assertEquals(0,service.se);assertEquals(0,service.ep);
-   main(scenario,a->{call(a,"releasePlayer",new Class[]{});put(a,"route","Discover");call(a,"appShell",new Class[]{String.class},"Discover");call(a,"showTitles",new Class[]{List.class,boolean.class},Collections.singletonList(title),false);});Thread.sleep(200);
+   service.checking=true;main(scenario,a->{call(a,"releasePlayer",new Class[]{});put(a,"route","Discover");call(a,"appShell",new Class[]{String.class},"Discover");call(a,"showTitles",new Class[]{List.class,boolean.class},Collections.singletonList(title),false);});awaitFeatured(scenario,"Play featured artwork, "+title.optString("title"));service.checking=false;
    main(scenario,a->{View art=description((View)field(a,"root"),"Play featured artwork, "+title.optString("title"));assertNotNull(art);assertTrue(art.performClick());});waitFor(()->playing(scenario),10000);assertEquals("qa-slider-movie",service.id);
   }
  }
@@ -57,7 +60,7 @@ public class SliderPlaybackScenarios {
    main(scenario,a->a.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
    waitFor(()->{boolean[] yes={false};main(scenario,a->yes[0]=a.getResources().getConfiguration().orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE);return yes[0];},5000);
    main(scenario,a->call(a,"showControls",new Class[]{boolean.class},true));Thread.sleep(250);
-   main(scenario,a->{float density=a.getResources().getDisplayMetrics().density;LinearLayout actions=(LinearLayout)field(a,"playerActionRow");View controls=(View)field(a,"controls"),top=(View)field(a,"playerTopbar"),root=(View)field(a,"playerRoot");assertEquals(LinearLayout.HORIZONTAL,actions.getOrientation());assertTrue("Bottom controls stay below 116dp with a 48dp seek hit area",controls.getHeight()/density<=116);assertTrue("Top bar stays below 52dp",top.getHeight()/density<=52);assertTrue("Most of the picture remains clear",controls.getHeight()+top.getHeight()<root.getHeight()*.5f);for(String name:new String[]{"Quality","Audio","Subtitles","Play or pause"}){View button=description(root,name);assertNotNull(name,button);assertTrue(name+" remains a 48dp target",button.getHeight()/density>=47.5);}});
+   main(scenario,a->{float density=a.getResources().getDisplayMetrics().density;LinearLayout actions=(LinearLayout)field(a,"playerActionRow");View controls=(View)field(a,"controls"),top=(View)field(a,"playerTopbar"),root=(View)field(a,"playerRoot");assertEquals(LinearLayout.HORIZONTAL,actions.getOrientation());assertTrue("Bottom controls stay below 116dp with a 48dp seek hit area",controls.getHeight()/density<=116);assertTrue("Top content stays within rounded48dp target and2dp vertical padding",top.getHeight()-top.getPaddingTop()-top.getPaddingBottom()<=Math.round(48*density)+1);assertTrue("Top bar has restrained padding",top.getPaddingBottom()<=Math.round(2*density)+1);assertTrue("Most of the picture remains clear",controls.getHeight()+top.getHeight()<root.getHeight()*.5f);for(String name:new String[]{"Quality","Audio","Subtitles","Play or pause"}){View button=description(root,name);assertNotNull(name,button);assertTrue(name+" remains a 48dp target",button.getHeight()/density>=47.5);}});
    BlockFlowScenarios.capture("qa-landscape-controls-compact.png");
   }
  }
